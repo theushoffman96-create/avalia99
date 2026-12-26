@@ -26,7 +26,42 @@ object Parser {
     }
     private fun cents(x: Double) = (x * 100).roundToInt() / 100.0
 
+    // inDrive: "90 R$" e "2,6 km, 3 min"
+    private val idPrice = Regex("""^\s*(\d{1,5}(?:,\d{2})?)\s*R\$\s*$""")
+    private val idLeg = Regex("""^\W*(\d+(?:[.,]\d+)?)\s*(km|m)\b\s*[,.]?\s*((?:\d+\s*h\s*)?\d+\s*min|\d+\s*h)""", RegexOption.IGNORE_CASE)
+    private val pickup = Regex("""pick.?up""", RegexOption.IGNORE_CASE)
+
+    private fun inDrive(sorted: List<Line>): List<Offer> {
+        var starts = sorted.indices.filter { idPrice.containsMatchIn(sorted[it].text) }
+        // com o detalhe aberto, vale só a oferta dele (o fundo é ignorado)
+        if (sorted.any { it.text.contains("Enviar minha oferta", true) }) starts = starts.takeLast(1)
+        return starts.mapNotNull { i ->
+            val value = num(idPrice.find(sorted[i].text)!!.groupValues[1])
+            var mine = false
+            val legs = mutableListOf<Pair<Int, Double>>()
+            for (l in sorted.drop(i + 1)) {
+                val t = l.text.replace(oneHour, "1")
+                if (idPrice.containsMatchIn(t) || t.contains("Pedido criado", true)) break
+                if (pickup.containsMatchIn(t)) mine = true
+                // só depois de "Pick-up": os balões do mapa ficam de fora
+                val m = if (mine) idLeg.find(t) else null
+                if (m != null) {
+                    val d = m.groupValues[3]
+                    val min = (hours.find(d)?.groupValues?.get(1)?.toInt() ?: 0) * 60 + (mins.find(d)?.groupValues?.get(1)?.toInt() ?: 0)
+                    legs += min to num(m.groupValues[1]) / if (m.groupValues[2].lowercase() == "m") 1000 else 1
+                }
+            }
+            val min = legs.sumOf { it.first }
+            val km = legs.sumOf { it.second }
+            if (!mine || legs.size !in 1..2 || min <= 0 || km <= 0) null else {
+                val rank = rankFor(value / km, value / min * 60, 2.5, true)
+                Offer(value, km, min, rank, partial = legs.size == 1)
+            }
+        }
+    }
+
     fun parse(lines: List<Line>): List<Offer> {
+        if (lines.any { idPrice.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
         val out = mutableListOf<Offer>()
         var value: Double? = null
         var size = 0

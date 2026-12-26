@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
                     Text("Valor bruto, sem descontar combustível e outros custos.", style = MaterialTheme.typography.bodySmall)
                 } } }
                 item { Text("Histórico de ofertas") }
-                items(list) { Card(colors = CardDefaults.cardColors(containerColor = Color(COLORS[minOf(it.rank, 2)]), contentColor = Color.White)) {
+                items(list) { Card(colors = CardDefaults.cardColors(containerColor = Color(COLORS[minOf(it.rank, 3)]), contentColor = Color.White)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(it.text())
                         TextButton({ scope.launch { dao.mark(it.id, !it.accepted) } }) {

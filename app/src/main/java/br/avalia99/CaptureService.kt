@@ -142,7 +142,8 @@ class CaptureService : Service() {
     private fun show(offers: List<Offer>) {
         val v = overlay ?: return
         last = offers
-        val rated = offers.map { it.copy(rank = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)) }
+        val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)
+            it.copy(rank = if (it.partial && r > 0) 3 else r) }
         v.render(rated, accepted)
         val now = System.currentTimeMillis()
         for (o in rated) {

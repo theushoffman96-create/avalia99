@@ -4,15 +4,15 @@ import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
 @Entity data class Offer(val value: Double, val km: Double, val minutes: Int, val rank: Int,
-    val time: Long = System.currentTimeMillis(), val accepted: Boolean = false, @PrimaryKey(autoGenerate = true) val id: Long = 0) {
+    val time: Long = System.currentTimeMillis(), val accepted: Boolean = false, @ColumnInfo(defaultValue = "0") val partial: Boolean = false, @PrimaryKey(autoGenerate = true) val id: Long = 0) {
     val key get() = "$value|$km|$minutes"
     val perKm get() = value / km
     val perHour get() = value / minutes * 60
-    fun text() = "${LABELS[minOf(rank, 2)]}\nR$ %.2f • %.1f km • %d min\nR$ %.2f/km • R$ %.2f/h".format(BR, value, km, minutes, perKm, perHour)
+    fun text() = "${LABELS[minOf(rank, 3)]}\nR$ %.2f • %.1f km • %d min\nR$ %.2f/km • R$ %.2f/h".format(BR, value, km, minutes, perKm, perHour)
 }
 val BR = java.util.Locale("pt", "BR")
-val LABELS = listOf("NÃO PEGUE", "DÁ PRA FAZER • LUCRO BAIXO", "PEGA ESSA! ★")
-val COLORS = listOf(0xFFC62828, 0xFFB77900, 0xFF2E7D32)
+val LABELS = listOf("NÃO PEGUE", "DÁ PRA FAZER • LUCRO BAIXO", "PEGA ESSA! ★", "SEM A BUSCA • CONFIRA")
+val COLORS = listOf(0xFFC62828, 0xFFB77900, 0xFF2E7D32, 0xFF5F6B7A)
 
 @Dao interface OfferDao {
     @Query("UPDATE Offer SET accepted = :yes WHERE id = :id") suspend fun mark(id: Long, yes: Boolean)
@@ -21,13 +21,16 @@ val COLORS = listOf(0xFFC62828, 0xFFB77900, 0xFF2E7D32)
     @Insert suspend fun add(o: Offer)
     @Query("SELECT * FROM Offer ORDER BY time DESC") fun all(): Flow<List<Offer>>
 }
-@Database(entities = [Offer::class], version = 2, exportSchema = false)
+@Database(entities = [Offer::class], version = 3, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun offers(): OfferDao
     companion object {
         @Volatile private var i: Db? = null
         fun get(c: Context) = i ?: synchronized(this) {
-            i ?: Room.databaseBuilder(c.applicationContext, Db::class.java, "avalia.db").fallbackToDestructiveMigration().build().also { i = it }
+            i ?: Room.databaseBuilder(c.applicationContext, Db::class.java, "avalia.db").addMigrations(object : androidx.room.migration.Migration(2, 3) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) =
+                    db.execSQL("ALTER TABLE Offer ADD COLUMN partial INTEGER NOT NULL DEFAULT 0")
+            }).fallbackToDestructiveMigration().build().also { i = it }
         }
     }
 }
