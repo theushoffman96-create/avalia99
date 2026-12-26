@@ -12,10 +12,19 @@ object Parser {
     private val end = Regex("""^\W*(escolher|cancelad|entrega\b)""", RegexOption.IGNORE_CASE)
 
     private fun num(s: String) = s.replace(',', '.').toDouble()
-    private fun rank(v: Double, a: Double, b: Double, c: Double): Int {
-        val r = (v * 100).roundToInt() / 100.0
-        return if (r >= a) 3 else if (r >= b) 2 else if (r >= c) 1 else 0
+    // 2 = verde, 1 = amarelo, 0 = vermelho
+    private fun rank(v: Double, great: Double, min: Double): Int {
+        val r = cents(v)
+        return if (r >= great) 2 else if (r >= min) 1 else 0
     }
+
+    // ref = R$/km "perfeito"; o mínimo aceitável é 64% dele
+    fun rankFor(perKm: Double, perHour: Double, ref: Double, useHour: Boolean): Int {
+        val byKm = rank(perKm, cents(ref), cents(ref * 0.64))
+        val k = ref / 2.5 // o R$/h sobe ou desce junto com a régua
+        return if (useHour) minOf(byKm, rank(perHour, cents(55.0 * k), cents(32.0 * k))) else byKm
+    }
+    private fun cents(x: Double) = (x * 100).roundToInt() / 100.0
 
     fun parse(lines: List<Line>): List<Offer> {
         val out = mutableListOf<Offer>()
@@ -29,7 +38,7 @@ object Parser {
                 val min = legs.sumOf { it.first }
                 val km = legs.sumOf { it.second }
                 if (min > 0 && km > 0) out += Offer(v, km, min,
-                    minOf(rank(v / km, 2.5, 2.0, 1.6), rank(v / min * 60, 55.0, 42.0, 32.0)))
+                    rankFor(v / km, v / min * 60, 2.5, true))
             }
             value = null; size = 0; cancelled = false; legs.clear()
         }

@@ -1,0 +1,127 @@
+package br.avalia99
+import android.content.Context
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.view.*
+import android.widget.*
+
+class Overlay(private val c: Context, private val onChange: () -> Unit) {
+    private val wm = c.getSystemService(WindowManager::class.java)
+    private val prefs = c.getSharedPreferences("s", Context.MODE_PRIVATE)
+    val ref get() = prefs.getFloat("ref", 2.5f).toDouble()
+    val useHour get() = prefs.getBoolean("hour", true)
+    @Volatile private var cardRect = Rect()
+    @Volatile private var bubbleRect = Rect()
+    fun masks() = listOf(cardRect, bubbleRect)
+
+    private fun dp(v: Int) = (v * c.resources.displayMetrics.density).toInt()
+    private fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+    private fun text(s: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(c).apply {
+        text = s; textSize = size; setTextColor(color); includeFontPadding = false
+        typeface = Typeface.create(if (bold) "sans-serif" else "sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+    private fun column() = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+
+    private val cards = column().apply { visibility = View.GONE }
+    private val bubble = text("", 15f, Color.BLACK, true).apply {
+        gravity = Gravity.CENTER
+        background = shape(0xFFC6F11E.toInt(), 20)
+        layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
+    }
+    private val value = text("", 18f, bold = true).apply { setPadding(dp(8), 0, dp(8), 0) }
+    private val hourButton = text("", 13f).apply { setPadding(dp(8), dp(10), dp(8), dp(4)); setOnClickListener { prefs.edit().putBoolean("hour", !useHour).apply(); changed() } }
+    private val panel = column().apply {
+        visibility = View.GONE; gravity = Gravity.CENTER_HORIZONTAL
+        background = shape(0xF2161B22.toInt(), 18); setPadding(dp(10), dp(10), dp(10), dp(8))
+        addView(text("Meu R$/km ideal", 12f, 0xFFB0B8C4.toInt()))
+        addView(LinearLayout(c).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
+            addView(step("−", -0.1f)); addView(value); addView(step("+", 0.1f))
+        })
+        addView(hourButton)
+    }
+    private val menu = column().apply { addView(bubble); addView(panel) }
+    private val cardParams = params(dp(8), dp(70))
+    private val menuParams = params(c.resources.displayMetrics.widthPixels - dp(72), dp(260))
+
+    init {
+        drag(cards, cards, cardParams) {}
+        drag(bubble, menu, menuParams) { panel.visibility = if (panel.visibility == View.GONE) View.VISIBLE else View.GONE }
+        track(cards) { cardRect = it }
+        track(menu) { bubbleRect = it }
+        wm.addView(cards, cardParams)
+        wm.addView(menu, menuParams)
+        refreshMenu()
+    }
+
+    private fun step(label: String, delta: Float) = text(label, 22f, Color.BLACK, true).apply {
+        gravity = Gravity.CENTER; background = shape(0xFFC6F11E.toInt(), 12)
+        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        setOnClickListener {
+            val n = Math.round((ref.toFloat() + delta) * 10) / 10f
+            prefs.edit().putFloat("ref", n.coerceIn(1f, 8f)).apply(); changed()
+        }
+    }
+    private fun changed() { refreshMenu(); onChange() }
+    private fun refreshMenu() {
+        val r = "%.2f".format(BR, ref)
+        bubble.text = "$r\n/km"; value.text = "R$ $r"
+        hourButton.text = if (useHour) "Considerar R$/h: SIM" else "Considerar R$/h: NÃO"
+    }
+
+    fun render(offers: List<Offer>) {
+        cards.removeAllViews()
+        cards.visibility = if (offers.isEmpty()) View.GONE else View.VISIBLE
+        if (offers.isEmpty()) cardRect = Rect()
+        for (o in offers) cards.addView(card(o), LinearLayout.LayoutParams(dp(230), -2).apply { bottomMargin = dp(8) })
+    }
+
+    private fun card(o: Offer) = column().apply {
+        val color = COLORS[o.rank].toInt()
+        background = shape(0xF5161B22.toInt(), 18).apply { setStroke(dp(2), color) }
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        addView(text(LABELS[o.rank], 12f, bold = true).apply {
+            gravity = Gravity.CENTER; background = shape(color, 10); setPadding(0, dp(6), 0, dp(6))
+        }, LinearLayout.LayoutParams(-1, -2))
+        addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(8), 0, dp(2)) })
+        addView(text("%.1f km  •  %d min".format(BR, o.km, o.minutes), 12f, 0xFFB0B8C4.toInt()))
+        addView(LinearLayout(c).apply {
+            setPadding(0, dp(8), 0, 0)
+            for ((title, n) in listOf("por km" to o.perKm, "por hora" to o.perHour))
+                addView(column().apply {
+                    addView(text("R$ %.2f".format(BR, n), 16f, bold = true))
+                    addView(text(title, 11f, 0xFFB0B8C4.toInt()))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+    }
+
+    private fun params(px: Int, py: Int) = WindowManager.LayoutParams(-2, -2,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+        gravity = Gravity.TOP or Gravity.START; x = px; y = py
+    }
+
+    private fun drag(handle: View, window: View, lp: WindowManager.LayoutParams, tap: () -> Unit) {
+        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false
+        handle.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false }
+                MotionEvent.ACTION_MOVE -> {
+                    if (Math.abs(e.rawX - sx) + Math.abs(e.rawY - sy) > dp(8)) moved = true
+                    if (moved) { lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt(); wm.updateViewLayout(window, lp) }
+                }
+                MotionEvent.ACTION_UP -> if (!moved) tap()
+            }
+            true
+        }
+    }
+
+    private fun track(v: View, set: (Rect) -> Unit) {
+        v.viewTreeObserver.addOnPreDrawListener {
+            val l = IntArray(2); v.getLocationOnScreen(l)
+            set(Rect(l[0], l[1], l[0] + v.width, l[1] + v.height)); true
+        }
+    }
+
+    fun remove() { wm.removeView(cards); wm.removeView(menu) }
+}

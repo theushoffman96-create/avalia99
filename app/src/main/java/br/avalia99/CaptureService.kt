@@ -28,8 +28,8 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var held: Image? = null
     private var bitmap: Bitmap? = null
-    private var overlay: TextView? = null
-    @Volatile private var mask = Rect()
+    private var overlay: Overlay? = null
+    private var last = emptyList<Offer>()
     @Volatile private var busy = false
     @Volatile private var alive = true
     private var scale = 1f
@@ -39,7 +39,7 @@ class CaptureService : Service() {
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
 
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { overlay?.visibility = View.GONE; lastHash = 0 }
+        override fun onReceive(c: Context, i: Intent) { show(emptyList()); lastHash = 0 }
     }
     private val tick = object : Runnable {
         override fun run() {
@@ -77,7 +77,7 @@ class CaptureService : Service() {
             }, bg)
             display = p.createVirtualDisplay("avalia", w, h, resources.displayMetrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null)
-            showOverlay()
+            overlay = Overlay(this) { show(last) }
             ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
             startedAt = System.currentTimeMillis()
             bg.post(tick)
@@ -96,7 +96,11 @@ class CaptureService : Service() {
             b.copyPixelsFromBuffer(plane.buffer); b
         }
         // apaga a própria janela para o OCR não ler os nossos valores
-        Canvas(bmp).drawRect(mask, Paint().apply { color = Color.BLACK })
+        val paint = Paint().apply { color = Color.BLACK }
+        val canvas = Canvas(bmp)
+        overlay?.masks()?.forEach { r ->
+            canvas.drawRect(r.left * scale, r.top * scale, r.right * scale, r.bottom * scale, paint)
+        }
         var hash = 1
         for (y in bmp.height / 5 until bmp.height step 12)
             for (x in 0 until bmp.width step 12) hash = 31 * hash + bmp.getPixel(x, y)
@@ -112,39 +116,15 @@ class CaptureService : Service() {
 
     private fun show(offers: List<Offer>) {
         val v = overlay ?: return
-        if (offers.isEmpty()) { v.visibility = View.GONE; mask = Rect(); return }
-        val box = SpannableStringBuilder()
+        last = offers
+        val rated = offers.map { it.copy(rank = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)) }
+        v.render(rated)
         val now = System.currentTimeMillis()
-        for (o in offers) {
-            if (box.isNotEmpty()) box.append("\n")
-            val start = box.length
-            box.append(o.text())
-            box.setSpan(BackgroundColorSpan(COLORS[o.rank].toInt()), start, box.length, 0)
+        for (o in rated) {
             val key = "${o.value}|${o.km}|${o.minutes}"
             if (now - (seen[key] ?: 0L) > 600_000) scope.launch { Db.get(this@CaptureService).offers().add(o) }
             seen[key] = now
         }
-        v.text = box; v.visibility = View.VISIBLE
-    }
-
-    private fun showOverlay() {
-        val wm = getSystemService(WindowManager::class.java)
-        val v = TextView(this).apply { textSize = 12f; setTextColor(Color.WHITE); setBackgroundColor(0xCC000000.toInt()); setPadding(24, 16, 24, 16); visibility = View.GONE }
-        val lp = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.TOP or Gravity.START; lp.x = 20; lp.y = 150
-        var dx = 0f; var dy = 0f
-        v.setOnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_DOWN) { dx = e.rawX - lp.x; dy = e.rawY - lp.y }
-            if (e.action == MotionEvent.ACTION_MOVE) { lp.x = (e.rawX - dx).toInt(); lp.y = (e.rawY - dy).toInt(); wm.updateViewLayout(v, lp) }
-            true
-        }
-        v.viewTreeObserver.addOnPreDrawListener {
-            val l = IntArray(2); v.getLocationOnScreen(l)
-            mask = Rect((l[0] * scale).toInt(), (l[1] * scale).toInt(), ((l[0] + v.width) * scale).toInt() + 1, ((l[1] + v.height) * scale).toInt() + 1)
-            true
-        }
-        wm.addView(v, lp); overlay = v
     }
 
     private fun prefs() = getSharedPreferences("s", MODE_PRIVATE)
@@ -160,7 +140,7 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         alive = false; startedAt = 0
-        overlay?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        overlay?.remove()
         runCatching { unregisterReceiver(screen) }
         bg.post { held?.close(); display?.release(); reader?.close(); projection?.stop(); thread.quitSafely() }
         super.onDestroy()

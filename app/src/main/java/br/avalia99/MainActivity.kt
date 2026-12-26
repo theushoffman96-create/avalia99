@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
                         list.map { it.perKm }.average(), list.map { it.perHour }.average()))
                     Text("Histórico (a primeira é a última analisada)")
                 }
-                items(list) { Card(colors = CardDefaults.cardColors(containerColor = Color(COLORS[it.rank]), contentColor = Color.White)) {
+                items(list) { Card(colors = CardDefaults.cardColors(containerColor = Color(COLORS[minOf(it.rank, 2)]), contentColor = Color.White)) {
                     Text(it.text(), Modifier.fillMaxWidth().padding(12.dp)) } }
             }
         } } }
