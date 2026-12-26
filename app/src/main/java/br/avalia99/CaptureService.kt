@@ -144,7 +144,7 @@ class CaptureService : Service() {
         last = offers
         val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.minutes > 0)
             it.copy(rank = if (it.partial && r > 0) 3 else r) }
-        v.render(rated, accepted)
+        v.render(rated, accepted, Parser.detailOpen)
         val now = System.currentTimeMillis()
         for (o in rated) {
             val key = "${o.value}|${o.km}|${o.minutes}"

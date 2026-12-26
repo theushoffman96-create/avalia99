@@ -36,6 +36,36 @@ object Parser {
     private val onlyMin = Regex("""^\s*(\d+)\s*min\.?\s*$""", RegexOption.IGNORE_CASE)
     private val onlyKm = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*km\s*$""", RegexOption.IGNORE_CASE)
 
+    // inDrive fretes: "130 R$" e "12,3 km, 16 min"
+    var detailOpen = false
+        private set
+    private val rsAfter = Regex("""^\s*(\d{1,5}(?:,\d{2})?)\s*R\$\s*$""")
+    private val kmMin = Regex("""^\W*(\d+(?:[.,]\d+)?)\s*(km|m)\b\s*[,.]?\s*((?:\d+\s*h\s*)?\d+\s*min|\d+\s*h)""", RegexOption.IGNORE_CASE)
+    private val pickupCar = Regex("""pick.?up""", RegexOption.IGNORE_CASE)
+
+    private fun freight(sorted: List<Line>): List<Offer> {
+        var starts = sorted.indices.filter { rsAfter.containsMatchIn(sorted[it].text) }
+        detailOpen = sorted.any { it.text.contains("Enviar minha oferta", true) }
+        if (detailOpen) starts = starts.takeLast(1) // o fundo é ignorado
+        return starts.mapNotNull { i ->
+            val value = num(rsAfter.find(sorted[i].text)!!.groupValues[1])
+            var mine = false // só Pick-up: Van e outros ficam de fora
+            val legs = mutableListOf<Pair<Int, Double>>()
+            for (l in sorted.drop(i + 1)) {
+                val t = l.text.replace(oneHour, "1")
+                if (rsAfter.containsMatchIn(t) || t.contains("Pedido criado", true)) break
+                if (pickupCar.containsMatchIn(t)) mine = true
+                val m = (if (mine) kmMin.find(t) else null) ?: continue
+                val d = m.groupValues[3]
+                val min = (hours.find(d)?.groupValues?.get(1)?.toInt() ?: 0) * 60 + (mins.find(d)?.groupValues?.get(1)?.toInt() ?: 0)
+                legs += min to num(m.groupValues[1]) / if (m.groupValues[2].lowercase() == "m") 1000 else 1
+            }
+            val km = legs.sumOf { it.second }
+            if (!mine || legs.size !in 1..2 || km <= 0) null
+            else offer(value, km, legs.sumOf { it.first }).copy(partial = legs.size == 1)
+        }
+    }
+
     private class Seen(val address: String, val offer: Offer, val at: Long)
     private val memory = mutableListOf<Seen>()
     private fun clean(a: String) = a.substringBefore('(').lowercase().filter { it.isLetterOrDigit() }
@@ -96,6 +126,8 @@ object Parser {
     }
 
     fun parse(lines: List<Line>): List<Offer> {
+        detailOpen = false
+        if (lines.any { rsAfter.containsMatchIn(it.text) }) return freight(lines.sortedBy { it.top })
         if (lines.any { idScreen.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
         val out = mutableListOf<Offer>()
         var value: Double? = null

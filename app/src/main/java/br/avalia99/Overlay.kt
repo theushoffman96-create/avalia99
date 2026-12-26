@@ -83,14 +83,32 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     }
 
     private var lastState = ""
-    fun render(offers: List<Offer>, accepted: Set<String> = emptySet()) {
-        val state = offers.joinToString { "${it.key}|${it.rank}|${it.key in accepted}" }
+    private var isCompact = false
+    private var normalY = 0
+    private fun strip(o: Offer, done: Boolean) = column().apply {
+        background = shape(COLORS[o.rank].toInt(), 14)
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        addView(text("${LABELS[o.rank]}  •  R$ %.2f/km".format(BR, o.perKm), 15f, bold = true))
+        addView(text("R$ %.2f • %.1f km • %d min • %s".format(BR, o.value, o.km, o.minutes, o.hourText), 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
+        addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 12f, bold = true).apply {
+            gravity = Gravity.CENTER; background = shape(0x66000000, 8)
+            setPadding(0, dp(5), 0, dp(5)); setOnClickListener { onAccept(o) }
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+    fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false) {
+        val state = "$compact" + offers.joinToString { "${it.key}|${it.rank}|${it.key in accepted}" }
         if (state == lastState) return // nada mudou: não redesenha
         lastState = state
         cards.removeAllViews()
+        if (compact != isCompact) {
+            if (compact) normalY = cardParams.y
+            isCompact = compact
+            cardParams.y = if (compact) 0 else normalY
+            wm.updateViewLayout(cards, cardParams)
+        }
         cards.visibility = if (offers.isEmpty()) View.GONE else View.VISIBLE
         if (offers.isEmpty()) cardRect = Rect()
-        for (o in offers) cards.addView(card(o, o.key in accepted), LinearLayout.LayoutParams(dp(230), -2).apply { bottomMargin = dp(8) })
+        for (o in offers) cards.addView(if (compact) strip(o, o.key in accepted) else card(o, o.key in accepted), LinearLayout.LayoutParams(dp(if (compact) 330 else 230), -2).apply { bottomMargin = dp(8) })
     }
 
     private fun card(o: Offer, done: Boolean) = column().apply {
