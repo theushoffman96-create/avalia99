@@ -133,7 +133,7 @@ class CaptureService : Service() {
             .addOnSuccessListener { result ->
                 if (alive && power.isInteractive) show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
                     l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
-                        ?.let { r -> Parser.Line(l.text, r.top, r.height()) } }))
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } }))
             }
             .addOnFailureListener { lastHash = 0 }
             .addOnCompleteListener { busy = false; bg.post { schedule() } }
@@ -142,7 +142,7 @@ class CaptureService : Service() {
     private fun show(offers: List<Offer>) {
         val v = overlay ?: return
         last = offers
-        val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)
+        val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.minutes > 0)
             it.copy(rank = if (it.partial && r > 0) 3 else r) }
         v.render(rated, accepted)
         val now = System.currentTimeMillis()

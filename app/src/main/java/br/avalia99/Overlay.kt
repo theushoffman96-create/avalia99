@@ -101,10 +101,11 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
             gravity = Gravity.CENTER; background = shape(color, 10); setPadding(0, dp(6), 0, dp(6))
         }, LinearLayout.LayoutParams(-1, -2))
         addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(8), 0, dp(2)) })
-        addView(text("%.1f km  •  %d min".format(BR, o.km, o.minutes), 12f, 0xFFB0B8C4.toInt()))
+        addView(text("%.1f km".format(BR, o.km) + if (o.minutes > 0) "  •  ${o.minutes} min" else "", 12f, 0xFFB0B8C4.toInt()))
         addView(LinearLayout(c).apply {
             setPadding(0, dp(8), 0, 0)
             for ((title, n) in listOf("por km" to o.perKm, "por hora" to o.perHour))
+                if (title == "por km" || o.minutes > 0)
                 addView(column().apply {
                     addView(text("R$ %.2f".format(BR, n), 16f, bold = true))
                     addView(text(title, 11f, 0xFFB0B8C4.toInt()))

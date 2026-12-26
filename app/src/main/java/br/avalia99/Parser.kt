@@ -1,8 +1,9 @@
 package br.avalia99
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object Parser {
-    data class Line(val text: String, val top: Int, val height: Int)
+    data class Line(val text: String, val top: Int, val height: Int, val left: Int = 0)
     private val price = Regex("""^\s*R\$\s*(\d{1,4}(?:\.\d{3})*,\d{2})(?!\s*/)""")
     private val leg = Regex("""((?:\d+\s*h(?:\s*e)?\s*)?\d+\s*min|\d+\s*h(?:\s*e)?)\.?\s+(\d+(?:[.,]\d+)?)\s*(km|m)\b""", RegexOption.IGNORE_CASE)
     private val hours = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE)
@@ -26,42 +27,76 @@ object Parser {
     }
     private fun cents(x: Double) = (x * 100).roundToInt() / 100.0
 
-    // inDrive: "90 R$" e "2,6 km, 3 min"
-    private val idPrice = Regex("""^\s*(\d{1,5}(?:,\d{2})?)\s*R\$\s*$""")
-    private val idLeg = Regex("""^\W*(\d+(?:[.,]\d+)?)\s*(km|m)\b\s*[,.]?\s*((?:\d+\s*h\s*)?\d+\s*min|\d+\s*h)""", RegexOption.IGNORE_CASE)
-    private val pickup = Regex("""pick.?up""", RegexOption.IGNORE_CASE)
+    // inDrive: lista ("R$ 28" + "~3,9 km ~5,7 km") e detalhe ("Aceitar por R$ 28")
+    private val idScreen = Regex("""Pedidos de viagem|Aceitar por|~\s*\d+([.,]\d+)?\s*km|R\$\s*[\d,]+\s*/\s*km""", RegexOption.IGNORE_CASE)
+    private val idPrice = Regex("""^\s*R\$\s*(\d{1,5}(?:,\d{2})?)\s*$""")
+    private val idAccept = Regex("""Aceitar por\s*R\$\s*(\d{1,5}(?:,\d{2})?)""", RegexOption.IGNORE_CASE)
+    private val idPaid = Regex("""^\s*R\$\s*\d+(,\d{2})?\s*,""")
+    private val idKm = Regex("""(\d+(?:[.,]\d+)?)\s*km\b""", RegexOption.IGNORE_CASE)
+    private val onlyMin = Regex("""^\s*(\d+)\s*min\.?\s*$""", RegexOption.IGNORE_CASE)
+    private val onlyKm = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*km\s*$""", RegexOption.IGNORE_CASE)
+
+    private class Seen(val address: String, val offer: Offer, val at: Long)
+    private val memory = mutableListOf<Seen>()
+    private fun clean(a: String) = a.substringBefore('(').lowercase().filter { it.isLetterOrDigit() }
+    private fun remember(address: String, o: Offer) {
+        val a = clean(address)
+        if (a.length < 6) return
+        memory.removeAll { it.address == a && it.offer.value == o.value }
+        memory += Seen(a, o, System.currentTimeMillis())
+        if (memory.size > 20) memory.removeAt(0)
+    }
+    // sem horário na tela, o R$/h não entra
+    private fun offer(value: Double, km: Double, min: Int) =
+        Offer(value, km, min, rankFor(value / km, if (min > 0) value / min * 60 else 0.0, 2.5, min > 0))
 
     private fun inDrive(sorted: List<Line>): List<Offer> {
-        var starts = sorted.indices.filter { idPrice.containsMatchIn(sorted[it].text) }
-        // com o detalhe aberto, vale só a oferta dele (o fundo é ignorado)
-        if (sorted.any { it.text.contains("Enviar minha oferta", true) }) starts = starts.takeLast(1)
+        val accept = sorted.firstNotNullOfOrNull { idAccept.find(it.text) }
+        if (accept != null) return detail(sorted, num(accept.groupValues[1]))
+        val starts = sorted.indices.filter { idPrice.containsMatchIn(sorted[it].text) }
         return starts.mapNotNull { i ->
             val value = num(idPrice.find(sorted[i].text)!!.groupValues[1])
-            var mine = false
-            val legs = mutableListOf<Pair<Int, Double>>()
-            for (l in sorted.drop(i + 1)) {
-                val t = l.text.replace(oneHour, "1")
-                if (idPrice.containsMatchIn(t) || t.contains("Pedido criado", true)) break
-                if (pickup.containsMatchIn(t)) mine = true
-                // só depois de "Pick-up": os balões do mapa ficam de fora
-                val m = if (mine) idLeg.find(t) else null
-                if (m != null) {
-                    val d = m.groupValues[3]
-                    val min = (hours.find(d)?.groupValues?.get(1)?.toInt() ?: 0) * 60 + (mins.find(d)?.groupValues?.get(1)?.toInt() ?: 0)
-                    legs += min to num(m.groupValues[1]) / if (m.groupValues[2].lowercase() == "m") 1000 else 1
-                }
+            val next = starts.firstOrNull { it > i } ?: sorted.size
+            val part = sorted.subList(i + 1, next)
+            val kms = mutableListOf<Double>()
+            var address = ""
+            for (l in part) {
+                if ('$' in l.text) break
+                val found = idKm.findAll(l.text).map { num(it.groupValues[1]) }.toList()
+                if (found.isEmpty() && kms.size == 2) { address = l.text; break }
+                kms += found
             }
-            val min = legs.sumOf { it.first }
-            val km = legs.sumOf { it.second }
-            if (!mine || legs.size !in 1..2 || min <= 0 || km <= 0) null else {
-                val rank = rankFor(value / km, value / min * 60, 2.5, true)
-                Offer(value, km, min, rank, partial = legs.size == 1)
-            }
+            // busca + viagem; com uma só, nada é presumido
+            if (kms.size != 2 || kms.sum() <= 0) null
+            else offer(value, kms.sum(), 0).also { remember(address, it) }
         }
     }
 
+    private fun detail(sorted: List<Line>, value: Double): List<Offer> {
+        // balões do mapa: "10 min." com "4,0 km" logo abaixo
+        val legs = sorted.mapNotNull { t ->
+            val min = onlyMin.find(t.text)?.groupValues?.get(1)?.toInt() ?: return@mapNotNull null
+            val km = sorted.firstOrNull {
+                it.top > t.top && it.top - t.top < t.height * 3 && abs(it.left - t.left) < t.height * 3 && onlyKm.containsMatchIn(it.text)
+            } ?: return@mapNotNull null
+            min to num(onlyKm.find(km.text)!!.groupValues[1])
+        }
+        val paid = sorted.indexOfFirst { idPaid.containsMatchIn(it.text) }
+        if (legs.size == 2) {
+            val o = offer(value, legs.sumOf { it.second }, legs.sumOf { it.first })
+            if (paid >= 2) remember(sorted[paid - 2].text, o)
+            return listOf(o)
+        }
+        // balões cobertos ou fora da tela: usa a mesma oferta lida há pouco
+        val now = System.currentTimeMillis()
+        val known = memory.lastOrNull { s ->
+            now - s.at < 180_000 && s.offer.value == value && sorted.any { clean(it.text).startsWith(s.address) }
+        }
+        return listOfNotNull(known?.offer)
+    }
+
     fun parse(lines: List<Line>): List<Offer> {
-        if (lines.any { idPrice.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
+        if (lines.any { idScreen.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
         val out = mutableListOf<Offer>()
         var value: Double? = null
         var size = 0

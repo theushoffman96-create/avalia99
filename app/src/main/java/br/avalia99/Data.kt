@@ -7,8 +7,9 @@ import kotlinx.coroutines.flow.Flow
     val time: Long = System.currentTimeMillis(), val accepted: Boolean = false, @ColumnInfo(defaultValue = "0") val partial: Boolean = false, @PrimaryKey(autoGenerate = true) val id: Long = 0) {
     val key get() = "$value|$km|$minutes"
     val perKm get() = value / km
-    val perHour get() = value / minutes * 60
-    fun text() = "${LABELS[minOf(rank, 3)]}\nR$ %.2f • %.1f km • %d min\nR$ %.2f/km • R$ %.2f/h".format(BR, value, km, minutes, perKm, perHour)
+    val perHour get() = if (minutes > 0) value / minutes * 60 else 0.0
+    val hourText get() = if (minutes > 0) "R$ %.2f/h".format(BR, perHour) else "sem tempo"
+    fun text() = "${LABELS[minOf(rank, 3)]}\nR$ %.2f • %.1f km%s\nR$ %.2f/km • %s".format(BR, value, km, if (minutes > 0) " • $minutes min" else "", perKm, hourText)
 }
 val BR = java.util.Locale("pt", "BR")
 val LABELS = listOf("NÃO PEGUE", "DÁ PRA FAZER • LUCRO BAIXO", "PEGA ESSA! ★", "SEM A BUSCA • CONFIRA")
