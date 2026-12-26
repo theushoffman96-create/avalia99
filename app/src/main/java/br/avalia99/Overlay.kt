@@ -5,7 +5,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.widget.*
 
-class Overlay(private val c: Context, private val onChange: () -> Unit) {
+class Overlay(private val c: Context, private val onChange: () -> Unit,
+    private val onAccept: (Offer) -> Unit, private val onStop: () -> Unit) {
     private val wm = c.getSystemService(WindowManager::class.java)
     private val prefs = c.getSharedPreferences("s", Context.MODE_PRIVATE)
     val ref get() = prefs.getFloat("ref", 2.5f).toDouble()
@@ -26,7 +27,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit) {
     private val bubble = text("", 15f, Color.BLACK, true).apply {
         gravity = Gravity.CENTER
         background = shape(0xFFC6F11E.toInt(), 20)
-        layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
+        layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply { gravity = Gravity.END }
     }
     private val value = text("", 18f, bold = true).apply { setPadding(dp(8), 0, dp(8), 0) }
     private val hourButton = text("", 13f).apply { setPadding(dp(8), dp(10), dp(8), dp(4)); setOnClickListener { prefs.edit().putBoolean("hour", !useHour).apply(); changed() } }
@@ -39,14 +40,26 @@ class Overlay(private val c: Context, private val onChange: () -> Unit) {
             addView(step("−", -0.1f)); addView(value); addView(step("+", 0.1f))
         })
         addView(hourButton)
+        addView(text("DESLIGAR", 14f, bold = true).apply {
+            gravity = Gravity.CENTER; background = shape(0xFFC62828.toInt(), 12)
+            setPadding(0, dp(12), 0, dp(12)); setOnClickListener { onStop() }
+        }, LinearLayout.LayoutParams(-1, -2))
     }
-    private val menu = column().apply { addView(bubble); addView(panel) }
+    private val menu = column().apply {
+        gravity = Gravity.END
+        addView(bubble); addView(panel, LinearLayout.LayoutParams(dp(220), -2))
+    }
     private val cardParams = params(dp(8), dp(70))
     private val menuParams = params(c.resources.displayMetrics.widthPixels - dp(72), dp(260))
 
     init {
         drag(cards, cards, cardParams) {}
-        drag(bubble, menu, menuParams) { panel.visibility = if (panel.visibility == View.GONE) View.VISIBLE else View.GONE }
+        drag(bubble, menu, menuParams) {
+            val open = panel.visibility == View.GONE
+            panel.visibility = if (open) View.VISIBLE else View.GONE
+            menuParams.x = (menuParams.x + if (open) -dp(160) else dp(160)).coerceAtLeast(0)
+            wm.updateViewLayout(menu, menuParams)
+        }
         track(cards) { cardRect = it }
         track(menu) { bubbleRect = it }
         wm.addView(cards, cardParams)
@@ -69,14 +82,18 @@ class Overlay(private val c: Context, private val onChange: () -> Unit) {
         hourButton.text = if (useHour) "Considerar R$/h: SIM" else "Considerar R$/h: NÃO"
     }
 
-    fun render(offers: List<Offer>) {
+    private var lastState = ""
+    fun render(offers: List<Offer>, accepted: Set<String> = emptySet()) {
+        val state = offers.joinToString { "${it.key}|${it.rank}|${it.key in accepted}" }
+        if (state == lastState) return // nada mudou: não redesenha
+        lastState = state
         cards.removeAllViews()
         cards.visibility = if (offers.isEmpty()) View.GONE else View.VISIBLE
         if (offers.isEmpty()) cardRect = Rect()
-        for (o in offers) cards.addView(card(o), LinearLayout.LayoutParams(dp(230), -2).apply { bottomMargin = dp(8) })
+        for (o in offers) cards.addView(card(o, o.key in accepted), LinearLayout.LayoutParams(dp(230), -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun card(o: Offer) = column().apply {
+    private fun card(o: Offer, done: Boolean) = column().apply {
         val color = COLORS[o.rank].toInt()
         background = shape(0xF5161B22.toInt(), 18).apply { setStroke(dp(2), color) }
         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -93,6 +110,10 @@ class Overlay(private val c: Context, private val onChange: () -> Unit) {
                     addView(text(title, 11f, 0xFFB0B8C4.toInt()))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
         })
+        addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 13f, bold = true).apply {
+            gravity = Gravity.CENTER; background = shape(if (done) 0xFF2E7D32.toInt() else 0xFF3A424D.toInt(), 10)
+            setPadding(0, dp(10), 0, dp(10)); setOnClickListener { onAccept(o) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
     private fun params(px: Int, py: Int) = WindowManager.LayoutParams(-2, -2,

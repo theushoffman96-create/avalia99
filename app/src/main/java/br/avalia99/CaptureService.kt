@@ -34,19 +34,33 @@ class CaptureService : Service() {
     @Volatile private var alive = true
     private var scale = 1f
     private var lastHash = 0
+    private val accepted = HashSet<String>()
     private val seen = HashMap<String, Long>()
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
 
+    private var scheduled = false
+    private var lastRun = 0L
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { show(emptyList()); lastHash = 0 }
-    }
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!alive) return
-            if (!busy && power.isInteractive) runCatching { analyze() }.onFailure { busy = false }
-            bg.postDelayed(this, 600)
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_OFF) {
+                show(emptyList())
+                bg.post { display?.surface = null; held?.close(); held = null } // para de capturar
+            } else bg.post { lastHash = 0; display?.surface = reader?.surface }
         }
+    }
+    private val work = Runnable {
+        scheduled = false
+        if (alive && !busy && power.isInteractive) {
+            lastRun = SystemClock.uptimeMillis()
+            runCatching { analyze() }.onFailure { busy = false }
+        }
+    }
+    // só acorda quando chega imagem nova; no mínimo 250 ms entre leituras
+    private fun schedule() {
+        if (scheduled || busy || held == null || !alive) return
+        scheduled = true
+        bg.postDelayed(work, (lastRun + 250 - SystemClock.uptimeMillis()).coerceAtLeast(40))
     }
 
     override fun onBind(i: Intent?) = null
@@ -69,18 +83,21 @@ class CaptureService : Service() {
                 override fun onStop() { lost() }
             }, Handler(mainLooper))
             val size = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            val w = minOf(1080, size.width()); scale = w.toFloat() / size.width()
+            val w = minOf(720, size.width()); scale = w.toFloat() / size.width()
             val h = (size.height() * scale).toInt()
             val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3); reader = r
             r.setOnImageAvailableListener({
-                it.acquireLatestImage()?.let { img -> held?.close(); held = img }
+                it.acquireLatestImage()?.let { img -> held?.close(); held = img; schedule() }
             }, bg)
             display = p.createVirtualDisplay("avalia", w, h, resources.displayMetrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null)
-            overlay = Overlay(this) { show(last) }
-            ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+            overlay = Overlay(this, { show(last) }, { o ->
+                accepted += o.key
+                scope.launch { Db.get(this@CaptureService).offers().accept(o.value, o.km, o.minutes) }
+                show(last)
+            }, { prefs().edit().putBoolean("wanted", false).apply(); stopSelf() })
+            ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }, ContextCompat.RECEIVER_NOT_EXPORTED)
             startedAt = System.currentTimeMillis()
-            bg.post(tick)
         } catch (e: Exception) { lost() }
         return START_NOT_STICKY
     }
@@ -88,37 +105,45 @@ class CaptureService : Service() {
     private fun analyze() {
         val img = held ?: return
         held = null
+        val blocked = overlay?.masks().orEmpty().filter { !it.isEmpty }.map { r ->
+            Rect((r.left * scale).toInt() - 4, (r.top * scale).toInt() - 4, (r.right * scale).toInt() + 4, (r.bottom * scale).toInt() + 4)
+        }
         val bmp = img.use {
             val plane = it.planes[0]
+            val buf = plane.buffer
+            // compara antes de copiar: tela igual não gasta OCR nem memória
+            var hash = 1
+            for (y in it.height / 10 until it.height * 9 / 10 step 8)
+                for (x in 0 until it.width step 8)
+                    if (blocked.none { r -> r.contains(x, y) })
+                        hash = 31 * hash + buf.getInt(y * plane.rowStride + x * plane.pixelStride)
+            if (hash == lastHash) return
+            lastHash = hash
             val stride = plane.rowStride / plane.pixelStride
             val b = bitmap?.takeIf { old -> old.width == stride && old.height == it.height }
                 ?: Bitmap.createBitmap(stride, it.height, Bitmap.Config.ARGB_8888).also { n -> bitmap = n }
-            b.copyPixelsFromBuffer(plane.buffer); b
+            buf.rewind()
+            b.copyPixelsFromBuffer(buf); b
         }
-        // apaga a própria janela para o OCR não ler os nossos valores
         val paint = Paint().apply { color = Color.BLACK }
         val canvas = Canvas(bmp)
-        overlay?.masks()?.forEach { r ->
-            canvas.drawRect(r.left * scale, r.top * scale, r.right * scale, r.bottom * scale, paint)
-        }
-        var hash = 1
-        for (y in bmp.height / 5 until bmp.height step 12)
-            for (x in 0 until bmp.width step 12) hash = 31 * hash + bmp.getPixel(x, y)
-        if (hash == lastHash) return
-        lastHash = hash
+        blocked.forEach { canvas.drawRect(it, paint) }
         busy = true
         ocr.process(InputImage.fromBitmap(bmp, 0))
-            .addOnSuccessListener { if (alive && power.isInteractive) show(Parser.parse(it.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
-                l.boundingBox?.let { r -> Parser.Line(l.text, r.top, r.height()) } })) }
+            .addOnSuccessListener { result ->
+                if (alive && power.isInteractive) show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
+                    l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height()) } }))
+            }
             .addOnFailureListener { lastHash = 0 }
-            .addOnCompleteListener { busy = false }
+            .addOnCompleteListener { busy = false; bg.post { schedule() } }
     }
 
     private fun show(offers: List<Offer>) {
         val v = overlay ?: return
         last = offers
         val rated = offers.map { it.copy(rank = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)) }
-        v.render(rated)
+        v.render(rated, accepted)
         val now = System.currentTimeMillis()
         for (o in rated) {
             val key = "${o.value}|${o.km}|${o.minutes}"

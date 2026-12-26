@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
@@ -42,12 +44,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val flow = Db.get(this).offers().all()
+        val dao = Db.get(this).offers()
+        val flow = dao.all()
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
             val list by flow.collectAsState(emptyList())
+            val scope = rememberCoroutineScope()
             var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-            LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-            val since = CaptureService.startedAt
+            var since by remember { mutableLongStateOf(CaptureService.startedAt) }
+            var ref by remember { mutableFloatStateOf(prefs.getFloat("ref", 2.5f)) }
+            var hour by remember { mutableStateOf(prefs.getBoolean("hour", true)) }
+            LaunchedEffect(Unit) { while (true) {
+                now = System.currentTimeMillis(); since = CaptureService.startedAt
+                ref = prefs.getFloat("ref", 2.5f); hour = prefs.getBoolean("hour", true)
+                delay(1000)
+            } }
+            fun change(d: Float) {
+                ref = (Math.round((ref + d) * 10) / 10f).coerceIn(1f, 8f)
+                prefs.edit().putFloat("ref", ref).apply()
+            }
+            val today = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+            }.timeInMillis
+            val taken = list.filter { it.accepted }
             LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     val s = (now - since) / 1000
@@ -60,12 +78,32 @@ class MainActivity : ComponentActivity() {
                         stopService(Intent(this@MainActivity, CaptureService::class.java))
                     }, Modifier.fillMaxWidth()) { Text("PARAR MONITORAMENTO") }
                     TextButton({ startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }) { Text("Configurar bateria") }
-                    if (list.isNotEmpty()) Text("${list.size} ofertas • médias: R$ %.2f/km, R$ %.2f/h".format(BR,
-                        list.map { it.perKm }.average(), list.map { it.perHour }.average()))
-                    Text("Histórico (a primeira é a última analisada)")
                 }
+                item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                    Text("Meu R$/km ideal")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Button({ change(-0.1f) }) { Text("−") }
+                        Text("R$ %.2f".format(BR, ref), style = MaterialTheme.typography.headlineSmall)
+                        Button({ change(0.1f) }) { Text("+") }
+                    }
+                    TextButton({ hour = !hour; prefs.edit().putBoolean("hour", hour).apply() }) {
+                        Text(if (hour) "Considerar R$/h: SIM" else "Considerar R$/h: NÃO") }
+                } } }
+                item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                    Text("Corridas aceitas", style = MaterialTheme.typography.titleMedium)
+                    for ((name, group) in listOf("Hoje" to taken.filter { it.time >= today }, "Total" to taken))
+                        Text("$name: ${group.size} • R$ %.2f • %.1f km • %d min".format(BR,
+                            group.sumOf { it.value }, group.sumOf { it.km }, group.sumOf { it.minutes }))
+                    Text("Valor bruto, sem descontar combustível e outros custos.", style = MaterialTheme.typography.bodySmall)
+                } } }
+                item { Text("Histórico de ofertas") }
                 items(list) { Card(colors = CardDefaults.cardColors(containerColor = Color(COLORS[minOf(it.rank, 2)]), contentColor = Color.White)) {
-                    Text(it.text(), Modifier.fillMaxWidth().padding(12.dp)) } }
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(it.text())
+                        TextButton({ scope.launch { dao.mark(it.id, !it.accepted) } }) {
+                            Text(if (it.accepted) "✓ Aceita (toque para desfazer)" else "Marcar como aceita", color = Color.White) }
+                    }
+                } }
             }
         } } }
     }
