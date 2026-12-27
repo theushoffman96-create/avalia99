@@ -4,7 +4,7 @@ import kotlin.math.roundToInt
 
 object Parser {
     data class Line(val text: String, val top: Int, val height: Int, val left: Int = 0)
-    private val price = Regex("""^[^$]{0,6}?R\s?[$S]\s*(\d{1,4}(?:\.\d{3})*[,.]\d{2})(?!\d)(?!\s*/)""")
+    private val price = Regex("""^[^$]{0,6}?R\s?[S$]\s*(\d{1,4}(?:\.\d{3})*[,.]\d{2})(?!\d)(?!\s*/)""")
     private val leg = Regex("""((?:\d+\s*h(?:\s*e)?\s*)?\d+\s*min|\d+\s*h(?:\s*e)?)\.?[\s(]+(\d+(?:[.,]\d+)?)\s*(km|m)\b""", RegexOption.IGNORE_CASE)
     private val hours = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE)
     private val mins = Regex("""(\d+)\s*min""", RegexOption.IGNORE_CASE)
