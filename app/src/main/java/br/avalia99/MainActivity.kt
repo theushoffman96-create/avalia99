@@ -51,16 +51,16 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
             var since by remember { mutableLongStateOf(CaptureService.startedAt) }
-            var ref by remember { mutableFloatStateOf(prefs.getFloat("ref", 2.5f)) }
+            var ref by remember { mutableFloatStateOf(prefs.getFloat("min", 2.0f)) }
             var hour by remember { mutableStateOf(prefs.getBoolean("hour", true)) }
             LaunchedEffect(Unit) { while (true) {
                 now = System.currentTimeMillis(); since = CaptureService.startedAt
-                ref = prefs.getFloat("ref", 2.5f); hour = prefs.getBoolean("hour", true)
+                ref = prefs.getFloat("min", 2.0f); hour = prefs.getBoolean("hour", true)
                 delay(1000)
             } }
             fun change(d: Float) {
                 ref = (Math.round((ref + d) * 10) / 10f).coerceIn(1f, 8f)
-                prefs.edit().putFloat("ref", ref).apply()
+                prefs.edit().putFloat("min", ref).apply()
             }
             val today = java.util.Calendar.getInstance().apply {
                 set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                     TextButton({ startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }) { Text("Configurar bateria") }
                 }
                 item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                    Text("Meu R$/km ideal")
+                    Text("Meu R$/km mínimo")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Button({ change(-0.1f) }) { Text("−") }
                         Text("R$ %.2f".format(BR, ref), style = MaterialTheme.typography.headlineSmall)

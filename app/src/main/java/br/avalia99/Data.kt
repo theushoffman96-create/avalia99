@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.Flow
 @Entity data class Offer(val value: Double, val km: Double, val minutes: Int, val rank: Int,
     val time: Long = System.currentTimeMillis(), val accepted: Boolean = false, @ColumnInfo(defaultValue = "0") val partial: Boolean = false, @PrimaryKey(autoGenerate = true) val id: Long = 0) {
     val key get() = "$value|$km|$minutes"
+    val net get() = value - km * Parser.COST
+    val netText get() = "Líquido R$ %.2f".format(BR, net) + if (minutes > 0) " • R$ %.2f/h".format(BR, net / minutes * 60) else ""
     val perKm get() = value / km
     val perHour get() = if (minutes > 0) value / minutes * 60 else 0.0
     val hourText get() = if (minutes > 0) "R$ %.2f/h".format(BR, perHour) else "sem tempo"

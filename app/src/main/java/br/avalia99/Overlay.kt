@@ -9,7 +9,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     private val onAccept: (Offer) -> Unit, private val onStop: () -> Unit) {
     private val wm = c.getSystemService(WindowManager::class.java)
     private val prefs = c.getSharedPreferences("s", Context.MODE_PRIVATE)
-    val ref get() = prefs.getFloat("ref", 2.5f).toDouble()
+    val ref get() = prefs.getFloat("min", 2.0f).toDouble()
     val useHour get() = prefs.getBoolean("hour", true)
     @Volatile private var cardRect = Rect()
     @Volatile private var bubbleRect = Rect()
@@ -34,7 +34,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     private val panel = column().apply {
         visibility = View.GONE; gravity = Gravity.CENTER_HORIZONTAL
         background = shape(0xF2161B22.toInt(), 18); setPadding(dp(10), dp(10), dp(10), dp(8))
-        addView(text("Meu R$/km ideal", 12f, 0xFFB0B8C4.toInt()))
+        addView(text("Meu R$/km mínimo", 12f, 0xFFB0B8C4.toInt()))
         addView(LinearLayout(c).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
             addView(step("−", -0.1f)); addView(value); addView(step("+", 0.1f))
@@ -72,7 +72,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
         setOnClickListener {
             val n = Math.round((ref.toFloat() + delta) * 10) / 10f
-            prefs.edit().putFloat("ref", n.coerceIn(1f, 8f)).apply(); changed()
+            prefs.edit().putFloat("min", n.coerceIn(1f, 8f)).apply(); changed()
         }
     }
     private fun changed() { refreshMenu(); onChange() }
@@ -89,14 +89,14 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         background = shape(COLORS[o.rank].toInt(), 14)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         addView(text("${LABELS[o.rank]}  •  R$ %.2f/km".format(BR, o.perKm), 15f, bold = true))
-        addView(text("R$ %.2f • %.1f km • %d min • %s".format(BR, o.value, o.km, o.minutes, o.hourText), 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
+        addView(text("R$ %.2f • %.1f km • %d min • %s".format(BR, o.value, o.km, o.minutes, o.hourText) + "\n" + o.netText, 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
         addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 12f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(0x66000000, 8)
             setPadding(0, dp(5), 0, dp(5)); setOnClickListener { onAccept(o) }
         }, LinearLayout.LayoutParams(-1, -2))
     }
     fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false) {
-        val state = "$compact" + offers.joinToString { "${it.key}|${it.rank}|${it.key in accepted}" }
+        val state = "$compact" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}" }
         if (state == lastState) return // nada mudou: não redesenha
         lastState = state
         cards.removeAllViews()
@@ -118,8 +118,12 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         addView(text(LABELS[o.rank], 12f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(color, 10); setPadding(0, dp(6), 0, dp(6))
         }, LinearLayout.LayoutParams(-1, -2))
+        if (o.key in Parser.cardPayments) addView(text("⚠ CARTÃO • CONFIRA O PAGAMENTO", 13f, 0xFFB71C1C.toInt(), true).apply {
+            gravity = Gravity.CENTER; background = shape(Color.WHITE, 10); setPadding(dp(4), dp(8), dp(4), dp(8))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(8), 0, dp(2)) })
         addView(text("%.1f km".format(BR, o.km) + if (o.minutes > 0) "  •  ${o.minutes} min" else "", 12f, 0xFFB0B8C4.toInt()))
+        addView(text(o.netText, 13f, bold = true).apply { setPadding(0, dp(6), 0, 0) })
         addView(LinearLayout(c).apply {
             setPadding(0, dp(8), 0, 0)
             for ((title, n) in listOf("por km" to o.perKm, "por hora" to o.perHour))

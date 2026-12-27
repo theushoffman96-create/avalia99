@@ -4,8 +4,8 @@ import kotlin.math.roundToInt
 
 object Parser {
     data class Line(val text: String, val top: Int, val height: Int, val left: Int = 0)
-    private val price = Regex("""^\s*R\$\s*(\d{1,4}(?:\.\d{3})*,\d{2})(?!\s*/)""")
-    private val leg = Regex("""((?:\d+\s*h(?:\s*e)?\s*)?\d+\s*min|\d+\s*h(?:\s*e)?)\.?\s+(\d+(?:[.,]\d+)?)\s*(km|m)\b""", RegexOption.IGNORE_CASE)
+    private val price = Regex("""^[^$]{0,6}?R\s?[$S]\s*(\d{1,4}(?:\.\d{3})*[,.]\d{2})(?!\d)(?!\s*/)""")
+    private val leg = Regex("""((?:\d+\s*h(?:\s*e)?\s*)?\d+\s*min|\d+\s*h(?:\s*e)?)\.?[\s(]+(\d+(?:[.,]\d+)?)\s*(km|m)\b""", RegexOption.IGNORE_CASE)
     private val hours = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE)
     private val mins = Regex("""(\d+)\s*min""", RegexOption.IGNORE_CASE)
     private val oneHour = Regex("""\b[lI](?=\s*h\b)""")
@@ -13,17 +13,17 @@ object Parser {
     private val end = Regex("""^\W*(escolher|cancelad|entrega\b)""", RegexOption.IGNORE_CASE)
 
     private fun num(s: String) = s.replace(',', '.').toDouble()
-    // 2 = verde, 1 = amarelo, 0 = vermelho
-    private fun rank(v: Double, great: Double, min: Double): Int {
-        val r = cents(v)
-        return if (r >= great) 2 else if (r >= min) 1 else 0
-    }
-
-    // ref = R$/km "perfeito"; o mínimo aceitável é 64% dele
+    const val COST = 0.98 // custo do carro por km
+    // 2 = verde, 1 = amarelo, 0 = vermelho. ref = R$/km mínimo; "muito boa" = 1,4 x ref
     fun rankFor(perKm: Double, perHour: Double, ref: Double, useHour: Boolean): Int {
-        val byKm = rank(perKm, cents(ref), cents(ref * 0.64))
-        val k = ref / 2.5 // o R$/h sobe ou desce junto com a régua
-        return if (useHour) minOf(byKm, rank(perHour, cents(55.0 * k), cents(32.0 * k))) else byKm
+        val km = cents(perKm)
+        if (km < cents(ref) || km <= COST) return 0
+        val great = km >= cents(ref * 1.4)
+        if (!useHour) return if (great) 2 else 1
+        if (perHour <= 0) return 1 // sem tempo na tela: nunca verde
+        val netHour = cents(perHour * (1 - COST / perKm))
+        if (netHour < 35) return 0
+        return if (great && cents(perHour) > 60 && netHour >= 50) 2 else 1
     }
     private fun cents(x: Double) = (x * 100).roundToInt() / 100.0
 
@@ -37,6 +37,11 @@ object Parser {
     private val onlyKm = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*km\s*$""", RegexOption.IGNORE_CASE)
 
     // inDrive fretes: "130 R$" e "12,3 km, 16 min"
+    // ofertas da 99 marcadas com cartão
+    val cardPayments = HashSet<String>()
+    private val zero = Regex("""(?<=\d)[Oo](?=[\d,.]|\s*(?:km|min))""")
+    private val cardText = Regex("""cart.o|maquininha""", RegexOption.IGNORE_CASE)
+
     var detailOpen = false
         private set
     private val rsAfter = Regex("""^\s*(\d{1,5}(?:,\d{2})?)\s*R\$\s*$""")
@@ -78,7 +83,7 @@ object Parser {
     }
     // sem horário na tela, o R$/h não entra
     private fun offer(value: Double, km: Double, min: Int) =
-        Offer(value, km, min, rankFor(value / km, if (min > 0) value / min * 60 else 0.0, 2.5, min > 0))
+        Offer(value, km, min, rankFor(value / km, if (min > 0) value / min * 60 else 0.0, 2.0, true))
 
     private fun inDrive(sorted: List<Line>): List<Offer> {
         val accept = sorted.firstNotNullOfOrNull { idAccept.find(it.text) }
@@ -133,6 +138,7 @@ object Parser {
         var value: Double? = null
         var size = 0
         var cancelled = false
+        var card = false
         val legs = mutableListOf<Pair<Int, Double>>()
         fun close() {
             val v = value
@@ -140,19 +146,20 @@ object Parser {
                 val min = legs.sumOf { it.first }
                 val km = legs.sumOf { it.second }
                 if (min > 0 && km > 0) out += Offer(v, km, min,
-                    rankFor(v / km, v / min * 60, 2.5, true))
+                    rankFor(v / km, v / min * 60, 2.0, true)).also { o -> if (card) cardPayments += o.key else cardPayments -= o.key }
             }
-            value = null; size = 0; cancelled = false; legs.clear()
+            value = null; size = 0; cancelled = false; card = false; legs.clear()
         }
         for (l in lines.sortedBy { it.top }) {
-            val t = l.text.replace(oneHour, "1")
+            val t = l.text.replace(oneHour, "1").replace(zero, "0")
             val p = price.find(t)
             if (p != null) {
                 // o preço principal é o de fonte maior (ignora "Serviço extra")
                 if (legs.isNotEmpty()) close()
-                if (l.height > size) { value = num(p.groupValues[1].replace(".", "")); size = l.height }
+                if (l.height > size) { value = p.groupValues[1].filter { it.isDigit() }.toLong() / 100.0; size = l.height }
                 continue
             }
+            if (value != null && cardText.containsMatchIn(t)) card = true
             if (end.containsMatchIn(t)) { cancelled = t.contains("cancelad", true); close(); continue }
             leg.find(t)?.let { m ->
                 val d = m.groupValues[1]
