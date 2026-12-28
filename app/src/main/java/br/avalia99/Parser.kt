@@ -130,8 +130,81 @@ object Parser {
         return listOfNotNull(known?.offer)
     }
 
+    // Lalamove: só a tela do pedido tem coleta ("~X km de você") e entrega
+    val noTime = HashSet<String>() // ofertas sem tempo: julgadas só por R$/km
+    var lalamove = false
+        private set
+    private val llDetail = Regex("""endere.o completo|reportar pedido|parece suspeito|aceitar o pedido|seja o primeiro a come""", RegexOption.IGNORE_CASE)
+    private val llList = Regex("""colete agora|acima de 50""", RegexOption.IGNORE_CASE)
+    private val llPickup = Regex("""(\d+(?:[.,]\d+)?)\s*km\s*de\s*voc""", RegexOption.IGNORE_CASE)
+    private val llTrip = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*$""", RegexOption.IGNORE_CASE)
+    private val llPrice = Regex("""^\s*R\s?[S$]\s*(\d{1,3}(?:\.\d{3})*,\d{2})(?:\s*\+\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}))?""")
+    private var llPick: Double? = null
+    private var llKm: Double? = null
+    private var llOffer: Offer? = null
+    private var llAt = 0L
+
+    private fun llReset() { llPick = null; llKm = null; llOffer = null }
+    private fun money(s: String) = s.replace(".", "").replace(',', '.').toDouble()
+
+    private fun lalaDetail(sorted: List<Line>): List<Offer> {
+        val now = System.currentTimeMillis()
+        if (now - llAt > 180_000) llReset()
+        llAt = now
+        val pick = sorted.firstNotNullOfOrNull { llPickup.find(it.text) }?.let { num(it.groupValues[1]) }
+        val trip = sorted.firstNotNullOfOrNull { llTrip.find(it.text) }?.let {
+            num(it.groupValues[1]) / if (it.groupValues[2].lowercase() == "m") 1000 else 1
+        }
+        if (trip != null) {
+            // outro pedido: descarta o que foi lido antes
+            if (trip != llKm || (pick != null && pick != llPick)) { llReset(); llKm = trip }
+            if (pick != null) llPick = pick
+        }
+        val km = llKm ?: return emptyList()
+        // "+ 3,00" é somado ao preço
+        sorted.firstNotNullOfOrNull { llPrice.find(it.text) }?.let { m ->
+            val value = money(m.groupValues[1]) + if (m.groupValues[2].isEmpty()) 0.0 else money(m.groupValues[2])
+            val total = km + (llPick ?: 0.0)
+            if (total > 0) llOffer = Offer(value, total, 0, rankFor(value / total, 0.0, 2.0, false), partial = llPick == null)
+                .also { noTime += it.key }
+        }
+        return listOfNotNull(llOffer)
+    }
+
+    // lista da Lalamove: um selo por pedido, na altura do preço
+    data class Badge(val value: Double, val pickup: Double?, val trip: Double?, val y: Int)
+    @Volatile var badges = emptyList<Badge>()
+    private val llHead = Regex("""\(\W*(\d+(?:[.,]\d+)?)\s*km\)""", RegexOption.IGNORE_CASE)
+    private val llLater = Regex("""^\W*(hoje|amanh|\d{1,2} de )""", RegexOption.IGNORE_CASE)
+
+    private fun lalaList(sorted: List<Line>): List<Badge> {
+        val out = mutableListOf<Badge>()
+        var open = false
+        var pick: Double? = null
+        val places = mutableListOf<String>()
+        for (l in sorted) {
+            val head = llHead.find(l.text)
+            if (head != null || llLater.containsMatchIn(l.text)) {
+                open = true; pick = head?.let { num(it.groupValues[1]) }; places.clear(); continue
+            }
+            if (!open) continue
+            val price = llPrice.find(l.text)
+            if (price == null) { Bairros.key(l.text)?.let { places += it }; continue }
+            val value = money(price.groupValues[1]) + if (price.groupValues[2].isEmpty()) 0.0 else money(price.groupValues[2])
+            val trip = if (places.size == 2) Bairros.km(places[0], places[1]) else null
+            out += Badge(value, pick, trip, l.top + l.height / 2)
+            open = false
+        }
+        return out
+    }
+
     fun parse(lines: List<Line>): List<Offer> {
+        badges = emptyList()
         detailOpen = false
+        lalamove = false
+        if (lines.any { llDetail.containsMatchIn(it.text) }) { lalamove = true; return lalaDetail(lines.sortedBy { it.top }) }
+        // lista da Lalamove: sem a distância da entrega, não avalia
+        if (lines.any { llList.containsMatchIn(it.text) }) { llReset(); badges = lalaList(lines.sortedBy { it.top }); return emptyList() }
         if (lines.any { rsAfter.containsMatchIn(it.text) }) return freight(lines.sortedBy { it.top })
         if (lines.any { idScreen.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
         val out = mutableListOf<Offer>()

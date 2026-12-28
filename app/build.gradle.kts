@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "br.avalia99"; compileSdk = 35
-    defaultConfig { applicationId = "br.avalia99"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "1.0"; ndk { abiFilters += "arm64-v8a" } }
+    defaultConfig { applicationId = "br.avalia99"; minSdk = 29; targetSdk = 35; versionCode = 3; versionName = "1.2"; ndk { abiFilters += "arm64-v8a" } }
     signingConfigs { getByName("debug") {
         storeFile = file("avalia.p12"); storeType = "pkcs12"
         storePassword = "android123"; keyAlias = "avalia"; keyPassword = "android123"

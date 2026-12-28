@@ -44,6 +44,7 @@ class CaptureService : Service() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.action == Intent.ACTION_SCREEN_OFF) {
+                Parser.badges = emptyList()
                 show(emptyList())
                 bg.post { display?.surface = null; held?.close(); held = null } // para de capturar
             } else bg.post { lastHash = 0; display?.surface = reader?.surface }
@@ -142,9 +143,10 @@ class CaptureService : Service() {
     private fun show(offers: List<Offer>) {
         val v = overlay ?: return
         last = offers
-        val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour)
+        v.showBadges(Parser.badges, scale)
+        val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.key !in Parser.noTime)
             it.copy(rank = if (it.partial && r > 0) 3 else r) }
-        v.render(rated, accepted, Parser.detailOpen)
+        v.render(rated, accepted, Parser.detailOpen || Parser.lalamove, Parser.lalamove)
         val now = System.currentTimeMillis()
         for (o in rated) {
             val key = "${o.value}|${o.km}|${o.minutes}"

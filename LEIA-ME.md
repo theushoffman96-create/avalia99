@@ -24,3 +24,9 @@
 - Se a janela cobrir uma oferta, arraste-a.
 - Use em modo retrato. Se a 99 bloquear capturas, a imagem virá preta e não há contorno.
 - A janela só aparece quando há oferta reconhecida.
+
+## Lalamove (1.1)
+- Na lista: selo com ESTIMATIVA pelos bairros. No pedido aberto: coleta + entrega da tela.
+- Não há tempo na tela, então o julgamento é só por R$/km.
+- Pedido agendado não mostra a distância até a coleta: aparece "SEM A BUSCA • CONFIRA".
+- Role até o preço se ele não estiver visível.

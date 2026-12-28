@@ -13,7 +13,42 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     val useHour get() = prefs.getBoolean("hour", true)
     @Volatile private var cardRect = Rect()
     @Volatile private var bubbleRect = Rect()
-    fun masks() = listOf(cardRect, bubbleRect)
+    fun masks() = listOf(cardRect, bubbleRect) + badgeRects
+    @Volatile private var badgeRects = emptyList<Rect>()
+    private val badgeViews = mutableListOf<View>()
+    private var badgeState = ""
+
+    // fica na área vazia à esquerda do preço e deixa o toque passar
+    fun showBadges(list: List<Parser.Badge>, scale: Float) {
+        val state = "$ref$list"
+        if (state == badgeState) return
+        badgeState = state
+        badgeViews.forEach { wm.removeView(it) }; badgeViews.clear()
+        val screen = c.resources.displayMetrics.widthPixels
+        val x = (screen * 0.14).toInt(); val w = (screen * 0.50).toInt(); val h = dp(30)
+        badgeRects = list.map { b ->
+            val y = (b.y / scale).toInt() - h / 2
+            val total = (b.pickup ?: 0.0) + (b.trip ?: 0.0)
+            val est = if (b.trip != null && total > 0) b.value / total else null
+            val km = est?.let { "≈R$ %.2f/km".format(BR, it) } ?: ""
+            val (label, color) = when {
+                b.pickup != null && b.value / b.pickup < ref -> "NÃO PEGUE" to 0
+                est == null -> "ABRA P/ VER" to 3
+                est < ref * 0.85 -> "FRACA $km" to 0
+                est < ref * 1.15 || b.pickup == null -> "CONFIRA $km" to 1
+                else -> "BOA? $km" to 2
+            }
+            val v = text(label, 13f, bold = true).apply { gravity = Gravity.CENTER; background = shape(COLORS[color].toInt(), 8) }
+            val lp = params(x, y).apply {
+                width = w; height = h; alpha = 0.8f // acima disso o Android bloqueia o toque
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            wm.addView(v, lp); badgeViews += v
+            Rect(x, y, x + w, y + h)
+        }
+    }
 
     private fun dp(v: Int) = (v * c.resources.displayMetrics.density).toInt()
     private fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
@@ -83,27 +118,29 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     }
 
     private var lastState = ""
-    private var isCompact = false
+    private var mode = 0
     private var normalY = 0
     private fun strip(o: Offer, done: Boolean) = column().apply {
         background = shape(COLORS[o.rank].toInt(), 14)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         addView(text("${LABELS[o.rank]}  •  R$ %.2f/km".format(BR, o.perKm), 15f, bold = true))
-        addView(text("R$ %.2f • %.1f km • %d min • %s".format(BR, o.value, o.km, o.minutes, o.hourText) + "\n" + o.netText, 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
+        addView(text("R$ %.2f • %.1f km".format(BR, o.value, o.km) + (if (o.minutes > 0) " • ${o.minutes} min • ${o.hourText}" else "") + "\n" + o.netText, 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
         addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 12f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(0x66000000, 8)
             setPadding(0, dp(5), 0, dp(5)); setOnClickListener { onAccept(o) }
         }, LinearLayout.LayoutParams(-1, -2))
     }
-    fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false) {
-        val state = "$compact" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}" }
+    fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false, low: Boolean = false) {
+        val state = "$compact$low" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}" }
         if (state == lastState) return // nada mudou: não redesenha
         lastState = state
         cards.removeAllViews()
-        if (compact != isCompact) {
-            if (compact) normalY = cardParams.y
-            isCompact = compact
-            cardParams.y = if (compact) 0 else normalY
+        // 0 = cartão normal, 1 = faixa no topo, 2 = faixa embaixo (Lalamove, sem cobrir km e preço)
+        val newMode = if (low) 2 else if (compact) 1 else 0
+        if (newMode != mode) {
+            if (mode == 0) normalY = cardParams.y
+            mode = newMode
+            cardParams.y = when (newMode) { 2 -> (c.resources.displayMetrics.heightPixels * 0.70).toInt(); 1 -> 0; else -> normalY }
             wm.updateViewLayout(cards, cardParams)
         }
         cards.visibility = if (offers.isEmpty()) View.GONE else View.VISIBLE
@@ -167,5 +204,5 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         }
     }
 
-    fun remove() { wm.removeView(cards); wm.removeView(menu) }
+    fun remove() { badgeViews.forEach { wm.removeView(it) }; badgeViews.clear(); wm.removeView(cards); wm.removeView(menu) }
 }
