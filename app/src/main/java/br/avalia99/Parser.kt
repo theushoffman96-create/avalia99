@@ -138,7 +138,7 @@ object Parser {
     private val llList = Regex("""colete agora|acima de 50""", RegexOption.IGNORE_CASE)
     private val llPickup = Regex("""(\d+(?:[.,]\d+)?)\s*km\s*de\s*voc""", RegexOption.IGNORE_CASE)
     private val llTrip = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*$""", RegexOption.IGNORE_CASE)
-    private val llPrice = Regex("""^\s*R\s?[S$]\s*(\d{1,3}(?:\.\d{3})*,\d{2})(?:\s*\+\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}))?""")
+    private val llPrice = Regex("""^[^$]{0,8}?R\s?[S$]\s*(\d{1,3}(?:\.\d{3})*,\d{2})(?:\s*\+\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}))?""")
     private var llPick: Double? = null
     private var llKm: Double? = null
     private var llOffer: Offer? = null
@@ -174,7 +174,7 @@ object Parser {
     // lista da Lalamove: um selo por pedido, na altura do preço
     data class Badge(val value: Double, val pickup: Double?, val trip: Double?, val y: Int)
     @Volatile var badges = emptyList<Badge>()
-    private val llHead = Regex("""\(\W*(\d+(?:[.,]\d+)?)\s*km\)""", RegexOption.IGNORE_CASE)
+    private val llHead = Regex("""(\d+(?:[.,]\d+)?)\s*km\W*colete""", RegexOption.IGNORE_CASE)
     private val llLater = Regex("""^\W*(hoje|amanh|\d{1,2} de )""", RegexOption.IGNORE_CASE)
 
     private fun lalaList(sorted: List<Line>): List<Badge> {

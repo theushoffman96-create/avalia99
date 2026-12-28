@@ -132,16 +132,16 @@ class CaptureService : Service() {
         busy = true
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                if (alive && power.isInteractive) show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
+                if (alive && power.isInteractive) overlay?.debug(result.textBlocks.sumOf { it.lines.size }, show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
                     l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
-                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } }))
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })))
             }
             .addOnFailureListener { lastHash = 0 }
             .addOnCompleteListener { busy = false; bg.post { schedule() } }
     }
 
-    private fun show(offers: List<Offer>) {
-        val v = overlay ?: return
+    private fun show(offers: List<Offer>): Int {
+        val v = overlay ?: return 0
         last = offers
         v.showBadges(Parser.badges, scale)
         val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.key !in Parser.noTime)
@@ -153,6 +153,7 @@ class CaptureService : Service() {
             if (now - (seen[key] ?: 0L) > 600_000) scope.launch { Db.get(this@CaptureService).offers().add(o) }
             seen[key] = now
         }
+        return Parser.badges.size + rated.size
     }
 
     private fun prefs() = getSharedPreferences("s", MODE_PRIVATE)

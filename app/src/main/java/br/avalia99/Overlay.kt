@@ -110,6 +110,11 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
             prefs.edit().putFloat("min", n.coerceIn(1f, 8f)).apply(); changed()
         }
     }
+    // diagnóstico: linhas lidas na tela • ofertas reconhecidas
+    fun debug(lines: Int, found: Int) {
+        bubble.textSize = 12f
+        bubble.text = "%.2f\n/km\n%d•%d".format(BR, ref, lines, found)
+    }
     private fun changed() { refreshMenu(); onChange() }
     private fun refreshMenu() {
         val r = "%.2f".format(BR, ref)
