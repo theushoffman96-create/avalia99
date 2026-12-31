@@ -135,9 +135,9 @@ class CaptureService : Service() {
         busy = true
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                if (alive && power.isInteractive) gap = if (keep(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
+                if (alive && power.isInteractive) gap = if (show(keep(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
                     l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
-                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })) > 0) 300L else 300L
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } }))) > 0) 300L else 300L
             }
             .addOnFailureListener { lastHash = 0 }
             .addOnCompleteListener { busy = false; bg.post { schedule() } }
