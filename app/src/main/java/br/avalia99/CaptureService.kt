@@ -30,11 +30,13 @@ class CaptureService : Service() {
     private var bitmap: Bitmap? = null
     private var overlay: Overlay? = null
     private var last = emptyList<Offer>()
+    private var fullAt = 0L
+    private var offerHigh: Boolean? = null
     @Volatile private var busy = false
     @Volatile private var alive = true
     private var scale = 1f
     private var lastHash = 0
-    @Volatile private var gap = 900L // economia: mais rápido só com oferta na tela
+    @Volatile private var gap = 300L // economia: mais rápido só com oferta na tela
     private val accepted = HashSet<String>()
     private val seen = HashMap<String, Long>()
     private val power by lazy { getSystemService(PowerManager::class.java) }
@@ -133,12 +135,22 @@ class CaptureService : Service() {
         busy = true
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                if (alive && power.isInteractive) gap = if (show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
+                if (alive && power.isInteractive) gap = if (keep(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
                     l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
-                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })) > 0) 500L else 900L
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })) > 0) 300L else 300L
             }
             .addOnFailureListener { lastHash = 0 }
             .addOnCompleteListener { busy = false; bg.post { schedule() } }
+    }
+
+    private fun keep(read: List<Offer>): List<Offer> {
+        val now = SystemClock.uptimeMillis()
+        val hidden = read.isNotEmpty() && read.size < last.size && now - fullAt < 15_000 &&
+            read.all { o -> last.any { it.key == o.key } }
+        if (hidden) return last
+        fullAt = now
+        offerHigh = if (Parser.priceTop < 0) null else Parser.priceTop < (bitmap?.height ?: 0) * 0.45
+        return read
     }
 
     private fun show(offers: List<Offer>): Int {
@@ -147,6 +159,7 @@ class CaptureService : Service() {
         v.showBadges(Parser.badges, scale)
         val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.key !in Parser.noTime)
             Radius.rate(this, it.copy(rank = if (it.partial && r > 0) 3 else r)) { bg.post { show(last) } } }
+        v.offerHigh = offerHigh
         v.render(rated, accepted, Parser.detailOpen || Parser.lalamove, Parser.lalamove)
         val now = System.currentTimeMillis()
         for (o in rated) {

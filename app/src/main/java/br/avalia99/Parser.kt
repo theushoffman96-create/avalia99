@@ -230,7 +230,10 @@ object Parser {
         }
     }
 
+    var priceTop = -1
+
     fun parse(lines: List<Line>): List<Offer> {
+        priceTop = -1
         badges = emptyList()
         detailOpen = false
         lalamove = false
@@ -243,6 +246,7 @@ object Parser {
         val out = mutableListOf<Offer>()
         var value: Double? = null
         var size = 0
+        var top = -1
         var cancelled = false
         var card = false
         val legs = mutableListOf<Pair<Int, Double>>()
@@ -251,6 +255,7 @@ object Parser {
             if (v != null && !cancelled && legs.size == 2) {
                 val min = legs.sumOf { it.first }
                 val km = legs.sumOf { it.second }
+                if (min > 0 && km > 0 && out.isEmpty()) priceTop = top
                 if (min > 0 && km > 0) out += Offer(v, km, min,
                     rankFor(v / km, v / min * 60, 2.0, true)).also { o -> if (card) cardPayments += o.key else cardPayments -= o.key }
             }
@@ -262,7 +267,7 @@ object Parser {
             if (p != null) {
                 // o preço principal é o de fonte maior (ignora "Serviço extra")
                 if (legs.isNotEmpty()) close()
-                if (l.height > size) { value = p.groupValues[1].filter { it.isDigit() }.toLong() / 100.0; size = l.height }
+                if (l.height > size) { value = p.groupValues[1].filter { it.isDigit() }.toLong() / 100.0; size = l.height; top = l.top }
                 continue
             }
             if (value != null && cardText.containsMatchIn(t)) card = true

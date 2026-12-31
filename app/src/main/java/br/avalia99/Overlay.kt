@@ -125,6 +125,8 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
 
     private var lastState = ""
     private var mode = 0
+    var offerHigh: Boolean? = null
+    private var placed: Boolean? = null
     private var normalY = 0
     private fun strip(o: Offer, done: Boolean) = column().apply {
         background = shape(COLORS[o.rank].toInt(), 14)
@@ -137,7 +139,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         }, LinearLayout.LayoutParams(-1, -2))
     }
     fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false, low: Boolean = false) {
-        val state = "$compact$low" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}|${Radius.label(c, it)}" }
+        val state = "$compact$low$offerHigh" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}|${Radius.label(c, it)}" }
         if (state == lastState) return // nada mudou: não redesenha
         lastState = state
         cards.removeAllViews()
@@ -146,41 +148,54 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         if (newMode != mode) {
             if (mode == 0) normalY = cardParams.y
             mode = newMode
+            placed = null
             cardParams.y = when (newMode) { 2 -> (c.resources.displayMetrics.heightPixels * 0.70).toInt(); 1 -> 0; else -> normalY }
             wm.updateViewLayout(cards, cardParams)
         }
+        val side = mode == 0 && offers.size > 1 // duas ofertas: lado a lado
+        cards.orientation = if (side) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (mode == 0 && offers.isNotEmpty() && offerHigh != null) {
+            val screen = c.resources.displayMetrics
+            val x = (screen.widthPixels - dp(if (side) 356 else 184)).coerceAtLeast(0)
+            if (placed != offerHigh || side) {
+                placed = offerHigh
+                cardParams.x = x
+                cardParams.y = if (offerHigh == true) (screen.heightPixels * 0.57).toInt() else dp(40)
+                wm.updateViewLayout(cards, cardParams)
+            }
+        }
         cards.visibility = if (offers.isEmpty()) View.GONE else View.VISIBLE
         if (offers.isEmpty()) cardRect = Rect()
-        for (o in offers) cards.addView(if (compact) strip(o, o.key in accepted) else card(o, o.key in accepted), LinearLayout.LayoutParams(dp(if (compact) 330 else 230), -2).apply { bottomMargin = dp(8) })
+        for (o in if (mode == 0) offers.take(2) else offers) cards.addView(if (compact) strip(o, o.key in accepted) else card(o, o.key in accepted), LinearLayout.LayoutParams(dp(if (compact) 330 else if (side) 172 else 178), -2).apply { bottomMargin = dp(6); if (side) marginEnd = dp(4) })
     }
 
     private fun card(o: Offer, done: Boolean) = column().apply {
         val color = COLORS[o.rank].toInt()
         background = shape(0xF5161B22.toInt(), 18).apply { setStroke(dp(2), color) }
-        setPadding(dp(12), dp(12), dp(12), dp(14))
-        addView(text(LABELS[o.rank], 12f, bold = true).apply {
-            gravity = Gravity.CENTER; background = shape(color, 10); setPadding(0, dp(6), 0, dp(6))
+        setPadding(dp(8), dp(8), dp(8), dp(9))
+        addView(text(LABELS[o.rank], 10.5f, bold = true).apply {
+            gravity = Gravity.CENTER; background = shape(color, 10); setPadding(dp(2), dp(5), dp(2), dp(5))
         }, LinearLayout.LayoutParams(-1, -2))
-        if (o.key in Parser.cardPayments) addView(text("⚠ CARTÃO • CONFIRA O PAGAMENTO", 13f, 0xFFB71C1C.toInt(), true).apply {
-            gravity = Gravity.CENTER; background = shape(Color.WHITE, 10); setPadding(dp(4), dp(8), dp(4), dp(8))
+        if (o.key in Parser.cardPayments) addView(text("⚠ CARTÃO • CONFIRA O PAGAMENTO", 10.5f, 0xFFB71C1C.toInt(), true).apply {
+            gravity = Gravity.CENTER; background = shape(Color.WHITE, 10); setPadding(dp(3), dp(5), dp(3), dp(5))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(12), 0, dp(4)) })
+        addView(text("R$ %.2f".format(BR, o.value), 20f, bold = true).apply { setPadding(0, dp(6), 0, dp(2)) })
         addView(text("%.1f km".format(BR, o.km) + if (o.minutes > 0) "  •  ${o.minutes} min" else "", 12f, 0xFFB0B8C4.toInt()))
-        addView(text(o.netText, 13f, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+        addView(text(o.netText, 11.5f, bold = true).apply { setPadding(0, dp(6), 0, 0) })
         val radius = Radius.label(c, o)
-        if (radius.isNotEmpty()) addView(text(radius, 13f, bold = true).apply { setPadding(0, dp(8), 0, 0) })
+        if (radius.isNotEmpty()) addView(text(radius, 11f, bold = true).apply { setPadding(0, dp(4), 0, 0) })
         addView(LinearLayout(c).apply {
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(6), 0, 0)
             for ((title, n) in listOf("por km" to o.perKm))
                 addView(column().apply {
-                    addView(text("R$ %.2f".format(BR, n), 16f, bold = true))
+                    addView(text("R$ %.2f".format(BR, n), 15f, bold = true))
                     addView(text(title, 11f, 0xFFB0B8C4.toInt()))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
         })
-        addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 13f, bold = true).apply {
+        addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 11.5f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(if (done) 0xFF2E7D32.toInt() else 0xFF3A424D.toInt(), 10)
-            setPadding(0, dp(13), 0, dp(13)); setOnClickListener { onAccept(o) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            setPadding(0, dp(9), 0, dp(9)); setOnClickListener { onAccept(o) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
     }
 
     private fun params(px: Int, py: Int) = WindowManager.LayoutParams(-2, -2,
