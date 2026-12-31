@@ -130,7 +130,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         background = shape(COLORS[o.rank].toInt(), 14)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         addView(text("${LABELS[o.rank]}  •  R$ %.2f/km".format(BR, o.perKm), 15f, bold = true))
-        addView(text("R$ %.2f • %.1f km".format(BR, o.value, o.km) + (if (o.minutes > 0) " • ${o.minutes} min • ${o.hourText}" else "") + "\n" + o.netText, 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
+        addView(text("R$ %.2f • %.1f km".format(BR, o.value, o.km) + (if (o.minutes > 0) " • ${o.minutes} min" else "") + "\n" + o.netText, 12f).apply { setPadding(0, dp(4), 0, dp(4)) })
         addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 12f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(0x66000000, 8)
             setPadding(0, dp(5), 0, dp(5)); setOnClickListener { onAccept(o) }
@@ -171,8 +171,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         if (radius.isNotEmpty()) addView(text(radius, 13f, bold = true).apply { setPadding(0, dp(8), 0, 0) })
         addView(LinearLayout(c).apply {
             setPadding(0, dp(12), 0, 0)
-            for ((title, n) in listOf("por km" to o.perKm, "por hora" to o.perHour))
-                if (title == "por km" || o.minutes > 0)
+            for ((title, n) in listOf("por km" to o.perKm))
                 addView(column().apply {
                     addView(text("R$ %.2f".format(BR, n), 16f, bold = true))
                     addView(text(title, 11f, 0xFFB0B8C4.toInt()))
