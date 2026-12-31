@@ -136,7 +136,7 @@ class CaptureService : Service() {
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
                 if (alive && power.isInteractive) gap = if (show(keep(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
-                    l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
+                    l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) && it.left < box.left + box.height() * 21 / 2 } }
                         ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } }))) > 0) 300L else 300L
             }
             .addOnFailureListener { lastHash = 0 }
@@ -145,7 +145,7 @@ class CaptureService : Service() {
 
     private fun keep(read: List<Offer>): List<Offer> {
         val now = SystemClock.uptimeMillis()
-        val hidden = read.isNotEmpty() && read.size < last.size && now - fullAt < 15_000 &&
+        val hidden = read.isNotEmpty() && read.size < last.size && now - fullAt < 2_000 &&
             read.all { o -> last.any { it.key == o.key } }
         if (hidden) return last
         fullAt = now
