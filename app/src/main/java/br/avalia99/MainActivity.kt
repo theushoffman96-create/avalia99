@@ -90,6 +90,23 @@ class MainActivity : ComponentActivity() {
                         Text(if (hour) "Considerar R$/h: SIM" else "Considerar R$/h: NÃO") }
                 } } }
                 item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                    var home by remember { mutableStateOf(prefs.getString("home", "") ?: "") }
+                    var status by remember { mutableStateOf("") }
+                    var on by remember { mutableStateOf(Radius.on(this@MainActivity)) }
+                    var radius by remember { mutableIntStateOf(Radius.km(this@MainActivity)) }
+                    fun move(d: Int) { radius = (radius + d).coerceIn(2, 100); prefs.edit().putInt("radius", radius).apply() }
+                    Text("Raio a partir de casa", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(home, { home = it }, Modifier.fillMaxWidth(), label = { Text("Rua, número, bairro, cidade") })
+                    Button({ status = "Procurando..."; Radius.saveHome(this@MainActivity, home) { status = it } }) { Text("Salvar endereço") }
+                    Text(status)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Button({ move(-1) }) { Text("−") }
+                        Text("$radius km", style = MaterialTheme.typography.headlineSmall)
+                        Button({ move(1) }) { Text("+") }
+                    }
+                    TextButton({ on = !on; prefs.edit().putBoolean("radiusOn", on).apply() }) { Text(if (on) "Raio: LIGADO" else "Raio: DESLIGADO") }
+                } } }
+                item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                     Text("Corridas aceitas", style = MaterialTheme.typography.titleMedium)
                     for ((name, group) in listOf("Hoje" to taken.filter { it.time >= today }, "Total" to taken))
                         Text("$name: ${group.size} • R$ %.2f • %.1f km • %d min".format(BR,

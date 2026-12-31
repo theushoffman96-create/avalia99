@@ -34,6 +34,7 @@ class CaptureService : Service() {
     @Volatile private var alive = true
     private var scale = 1f
     private var lastHash = 0
+    @Volatile private var gap = 900L // economia: mais rápido só com oferta na tela
     private val accepted = HashSet<String>()
     private val seen = HashMap<String, Long>()
     private val power by lazy { getSystemService(PowerManager::class.java) }
@@ -61,7 +62,7 @@ class CaptureService : Service() {
     private fun schedule() {
         if (scheduled || busy || held == null || !alive) return
         scheduled = true
-        bg.postDelayed(work, (lastRun + 250 - SystemClock.uptimeMillis()).coerceAtLeast(40))
+        bg.postDelayed(work, (lastRun + gap - SystemClock.uptimeMillis()).coerceAtLeast(40))
     }
 
     override fun onBind(i: Intent?) = null
@@ -132,9 +133,9 @@ class CaptureService : Service() {
         busy = true
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                if (alive && power.isInteractive) overlay?.debug(result.textBlocks.sumOf { it.lines.size }, show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
+                if (alive && power.isInteractive) gap = if (show(Parser.parse(result.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
                     l.boundingBox?.takeIf { box -> blocked.none { Rect.intersects(it, box) } }
-                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })))
+                        ?.let { r -> Parser.Line(l.text, r.top, r.height(), r.left) } })) > 0) 500L else 900L
             }
             .addOnFailureListener { lastHash = 0 }
             .addOnCompleteListener { busy = false; bg.post { schedule() } }
@@ -145,10 +146,11 @@ class CaptureService : Service() {
         last = offers
         v.showBadges(Parser.badges, scale)
         val rated = offers.map { val r = Parser.rankFor(it.perKm, it.perHour, v.ref, v.useHour && it.key !in Parser.noTime)
-            it.copy(rank = if (it.partial && r > 0) 3 else r) }
+            Radius.rate(this, it.copy(rank = if (it.partial && r > 0) 3 else r)) { bg.post { show(last) } } }
         v.render(rated, accepted, Parser.detailOpen || Parser.lalamove, Parser.lalamove)
         val now = System.currentTimeMillis()
         for (o in rated) {
+            if (Radius.pending(this, o)) continue
             val key = "${o.value}|${o.km}|${o.minutes}"
             if (now - (seen[key] ?: 0L) > 600_000) scope.launch { Db.get(this@CaptureService).offers().add(o) }
             seen[key] = now

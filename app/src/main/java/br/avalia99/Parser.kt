@@ -12,6 +12,15 @@ object Parser {
     // fim do cartão: botão, cancelamento ou cabeçalho do próximo
     private val end = Regex("""^\W*(escolher|cancelad|entrega\b)""", RegexOption.IGNORE_CASE)
 
+    // o "(" em negrito da 99 pode ser lido como dígito: "(10 min" vira "610 min".
+    // A 99 escreve "1 h e 14 min", então minutos acima de 59 são leitura errada.
+    fun legMinutes(d: String): Int {
+        var h = hours.find(d)?.groupValues?.get(1)?.toInt() ?: 0
+        var m = mins.find(d)?.groupValues?.get(1)?.toInt() ?: 0
+        if (h >= 10) h %= 10
+        if (m >= 60) m = if (m % 100 < 60) m % 100 else m % 10
+        return h * 60 + m
+    }
     private fun num(s: String) = s.replace(',', '.').toDouble()
     const val COST = 0.98 // custo do carro por km
     // 2 = verde, 1 = amarelo, 0 = vermelho. ref = R$/km mínimo; "muito boa" = 1,4 x ref
@@ -22,8 +31,9 @@ object Parser {
         if (!useHour) return if (great) 2 else 1
         if (perHour <= 0) return 1 // sem tempo na tela: nunca verde
         val netHour = cents(perHour * (1 - COST / perKm))
-        if (netHour < 35) return 0
-        return if (great && cents(perHour) > 60 && netHour >= 50) 2 else 1
+        val f = minOf(1.0, ref / 2.0) // abaixar o mínimo por km afrouxa o R$/h na mesma proporção
+        if (netHour < cents(35 * f)) return 0
+        return if (great && cents(perHour) > cents(60 * f) && netHour >= cents(50 * f)) 2 else 1
     }
     private fun cents(x: Double) = (x * 100).roundToInt() / 100.0
 
@@ -198,6 +208,28 @@ object Parser {
         return out
     }
 
+    // endereço de entrega de cada oferta da 99, para o raio
+    val dest = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun destKey(value: Double, km: Double) = "${cents(value)}|${(km * 10).roundToInt()}"
+    private val adLeg = Regex("""min\s+(\d+(?:[.,]\d+)?)\s*(km|m)\b\)?""", RegexOption.IGNORE_CASE)
+    private fun readDest(sorted: List<Line>) {
+        var value: Double? = null
+        var km = 0.0
+        var address = ""
+        var open = false
+        for (l in sorted) {
+            val p = price.find(l.text)
+            val leg = adLeg.find(l.text)
+            if (p != null) { value = p.groupValues[1].replace(".", "").replace(',', '.').toDoubleOrNull(); km = 0.0; address = ""; open = false }
+            else if (leg != null) {
+                km += num(leg.groupValues[1]) / if (leg.groupValues[2].lowercase() == "m") 1000 else 1
+                address = l.text.substring(leg.range.last + 1).trim(); open = true
+            } else if (open && !end.containsMatchIn(l.text) && !l.text.contains("parada")) address += " " + l.text
+            else open = false
+            value?.let { if (address.isNotBlank()) dest[destKey(it, km)] = address.trim() }
+        }
+    }
+
     fun parse(lines: List<Line>): List<Offer> {
         badges = emptyList()
         detailOpen = false
@@ -205,6 +237,7 @@ object Parser {
         if (lines.any { llDetail.containsMatchIn(it.text) }) { lalamove = true; return lalaDetail(lines.sortedBy { it.top }) }
         // lista da Lalamove: sem a distância da entrega, não avalia
         if (lines.any { llList.containsMatchIn(it.text) }) { llReset(); badges = lalaList(lines.sortedBy { it.top }); return emptyList() }
+        readDest(lines.sortedBy { it.top })
         if (lines.any { rsAfter.containsMatchIn(it.text) }) return freight(lines.sortedBy { it.top })
         if (lines.any { idScreen.containsMatchIn(it.text) }) return inDrive(lines.sortedBy { it.top })
         val out = mutableListOf<Offer>()
@@ -236,7 +269,7 @@ object Parser {
             if (end.containsMatchIn(t)) { cancelled = t.contains("cancelad", true); close(); continue }
             leg.find(t)?.let { m ->
                 val d = m.groupValues[1]
-                val min = (hours.find(d)?.groupValues?.get(1)?.toInt() ?: 0) * 60 + (mins.find(d)?.groupValues?.get(1)?.toInt() ?: 0)
+                val min = legMinutes(d)
                 val km = num(m.groupValues[2]) / if (m.groupValues[3].lowercase() == "m") 1000 else 1
                 legs += min to km
             }

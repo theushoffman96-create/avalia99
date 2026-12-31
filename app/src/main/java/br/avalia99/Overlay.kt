@@ -59,10 +59,14 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     private fun column() = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
 
     private val cards = column().apply { visibility = View.GONE }
-    private val bubble = text("", 15f, Color.BLACK, true).apply {
+    private val bubble = text("", 15f, Color.WHITE, true).apply {
         gravity = Gravity.CENTER
-        background = shape(0xFFC6F11E.toInt(), 20)
+        background = shape(0xFF2962FF.toInt(), 30).apply { setStroke(dp(3), Color.WHITE) }; elevation = dp(6).toFloat()
         layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply { gravity = Gravity.END }
+    }
+    private val radiusButton: TextView = text("", 13f).apply {
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        setOnClickListener { prefs.edit().putBoolean("radiusOn", !Radius.on(c)).apply(); changed() }
     }
     private val value = text("", 18f, bold = true).apply { setPadding(dp(8), 0, dp(8), 0) }
     private val hourButton = text("", 13f).apply { setPadding(dp(8), dp(10), dp(8), dp(4)); setOnClickListener { prefs.edit().putBoolean("hour", !useHour).apply(); changed() } }
@@ -75,6 +79,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
             addView(step("−", -0.1f)); addView(value); addView(step("+", 0.1f))
         })
         addView(hourButton)
+        addView(radiusButton)
         addView(text("DESLIGAR", 14f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(0xFFC62828.toInt(), 12)
             setPadding(0, dp(12), 0, dp(12)); setOnClickListener { onStop() }
@@ -103,20 +108,16 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     }
 
     private fun step(label: String, delta: Float) = text(label, 22f, Color.BLACK, true).apply {
-        gravity = Gravity.CENTER; background = shape(0xFFC6F11E.toInt(), 12)
+        gravity = Gravity.CENTER; background = shape(0xFF2962FF.toInt(), 12)
         layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
         setOnClickListener {
             val n = Math.round((ref.toFloat() + delta) * 10) / 10f
             prefs.edit().putFloat("min", n.coerceIn(1f, 8f)).apply(); changed()
         }
     }
-    // diagnóstico: linhas lidas na tela • ofertas reconhecidas
-    fun debug(lines: Int, found: Int) {
-        bubble.textSize = 12f
-        bubble.text = "%.2f\n/km\n%d•%d".format(BR, ref, lines, found)
-    }
     private fun changed() { refreshMenu(); onChange() }
     private fun refreshMenu() {
+        radiusButton.text = if (Radius.on(c)) "Raio: ${Radius.km(c)} km (ligado)" else "Raio: desligado"
         val r = "%.2f".format(BR, ref)
         bubble.text = "$r\n/km"; value.text = "R$ $r"
         hourButton.text = if (useHour) "Considerar R$/h: SIM" else "Considerar R$/h: NÃO"
@@ -136,7 +137,7 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         }, LinearLayout.LayoutParams(-1, -2))
     }
     fun render(offers: List<Offer>, accepted: Set<String> = emptySet(), compact: Boolean = false, low: Boolean = false) {
-        val state = "$compact$low" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}" }
+        val state = "$compact$low" + offers.joinToString { "${it.key}|${it.key in Parser.cardPayments}|${it.rank}|${it.key in accepted}|${Radius.label(c, it)}" }
         if (state == lastState) return // nada mudou: não redesenha
         lastState = state
         cards.removeAllViews()
@@ -156,18 +157,20 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
     private fun card(o: Offer, done: Boolean) = column().apply {
         val color = COLORS[o.rank].toInt()
         background = shape(0xF5161B22.toInt(), 18).apply { setStroke(dp(2), color) }
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        setPadding(dp(12), dp(12), dp(12), dp(14))
         addView(text(LABELS[o.rank], 12f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(color, 10); setPadding(0, dp(6), 0, dp(6))
         }, LinearLayout.LayoutParams(-1, -2))
         if (o.key in Parser.cardPayments) addView(text("⚠ CARTÃO • CONFIRA O PAGAMENTO", 13f, 0xFFB71C1C.toInt(), true).apply {
             gravity = Gravity.CENTER; background = shape(Color.WHITE, 10); setPadding(dp(4), dp(8), dp(4), dp(8))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(8), 0, dp(2)) })
+        addView(text("R$ %.2f".format(BR, o.value), 24f, bold = true).apply { setPadding(0, dp(12), 0, dp(4)) })
         addView(text("%.1f km".format(BR, o.km) + if (o.minutes > 0) "  •  ${o.minutes} min" else "", 12f, 0xFFB0B8C4.toInt()))
-        addView(text(o.netText, 13f, bold = true).apply { setPadding(0, dp(6), 0, 0) })
+        addView(text(o.netText, 13f, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+        val radius = Radius.label(c, o)
+        if (radius.isNotEmpty()) addView(text(radius, 13f, bold = true).apply { setPadding(0, dp(8), 0, 0) })
         addView(LinearLayout(c).apply {
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(12), 0, 0)
             for ((title, n) in listOf("por km" to o.perKm, "por hora" to o.perHour))
                 if (title == "por km" || o.minutes > 0)
                 addView(column().apply {
@@ -177,8 +180,8 @@ class Overlay(private val c: Context, private val onChange: () -> Unit,
         })
         addView(text(if (done) "✓ ACEITA" else "ACEITEI ESTA", 13f, bold = true).apply {
             gravity = Gravity.CENTER; background = shape(if (done) 0xFF2E7D32.toInt() else 0xFF3A424D.toInt(), 10)
-            setPadding(0, dp(10), 0, dp(10)); setOnClickListener { onAccept(o) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            setPadding(0, dp(13), 0, dp(13)); setOnClickListener { onAccept(o) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
     }
 
     private fun params(px: Int, py: Int) = WindowManager.LayoutParams(-2, -2,
